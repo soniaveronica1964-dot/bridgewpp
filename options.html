@@ -58,6 +58,10 @@
       <label for="userCreationPassword">Contraseña automática para nuevos usuarios</label>
       <input id="userCreationPassword" name="userCreationPassword" type="password" autocomplete="new-password">
       <p class="hint">El perfil que ejecuta el alta usa esta contraseña para Ganamos y MultiPanel, también para solicitudes de perfiles secundarios.</p>
+      <label for="defaultWithdrawalLimit">Monto máximo de retiro predeterminado</label>
+      <input id="defaultWithdrawalLimit" name="defaultWithdrawalLimit" type="number"
+        min="0" step="0.01" inputmode="decimal" required>
+      <p class="hint">Valor usado por los usuarios que todavía no tengan un límite individual configurado en el chat. Valor predeterminado: $150.000.</p>
       <h2>Destinos de creación remota de este perfil Chrome (opcional)</h2>
       <p class="hint">Esta lista es privada de este perfil Chrome; otros perfiles no la heredan. En cada PC destino, habilitá “Permitir altas remotas” en el menú del bridge. Configurá aquí su dirección privada, el remoteCreateToken de credentials.json y los sufijos de esa PC. Permití el puerto 32146 en el firewall solo para redes privadas.</p>
       <fieldset>
@@ -159,6 +163,13 @@
           No importa ni modifica datos.
         </p>
         <p id="connectionStatus" role="status" aria-live="polite"></p>
+        <p class="hint">
+          Si esta instalación empieza vacía y no tenés un respaldo, enrolá el
+          perfil sin importar datos. Necesitás el origen HTTPS, el nombre del
+          dispositivo y un código temporal de enrolamiento.
+        </p>
+        <button id="enrollEmptyProfile" type="button">Enrolar perfil vacío sin importar respaldo</button>
+        <p id="emptyEnrollmentStatus" role="status" aria-live="polite"></p>
         <label for="importFile">Archivo de respaldo cifrado</label>
         <input id="importFile" type="file" accept="application/json,.json" required>
         <label for="importPassphrase">Frase de contraseña del respaldo</label>

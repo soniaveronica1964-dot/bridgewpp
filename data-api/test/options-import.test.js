@@ -221,6 +221,62 @@ test("legacy suffix options normalize comma-separated letters and reject conflic
   );
 });
 
+test("options can enroll a new empty profile without importing a backup", async () => {
+  const serverId = "11111111-1111-4111-8111-111111111111";
+  const workspaceId = "22222222-2222-4222-8222-222222222222";
+  const token = "T".repeat(43);
+  const requests = [];
+  const fetchMock = async (url, options = {}) => {
+    const parsed = new URL(url);
+    const method = options.method || "GET";
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    requests.push({ route: parsed.pathname, method, body });
+    let responseBody;
+    if (parsed.pathname === "/health") {
+      responseBody = { status: "healthy", apiVersion: 1, schemaVersion: 11 };
+    } else if (parsed.pathname === "/v1/server-info") {
+      responseBody = { serverId, workspaceId, tls: true, apiVersion: 1, schemaVersion: 11 };
+    } else if (parsed.pathname === "/v1/enroll") {
+      responseBody = {
+        credential: token,
+        identity: { serverId, workspaceId, profileId: "profile-id", deviceId: "device-id" }
+      };
+    } else if (parsed.pathname === "/v1/identity") {
+      responseBody = { serverId, workspaceId, profileId: "profile-id", deviceId: "device-id" };
+    } else {
+      throw new Error(`Unexpected API request: ${method} ${parsed.pathname}`);
+    }
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify(responseBody);
+      }
+    };
+  };
+  const { elements, handlers, nativeProfile } = createOptionsContext({}, fetchMock);
+  elements.get("#dataApiOrigin").value = "https://localhost:3443";
+  elements.get("#dataDeviceName").value = "PC principal";
+  elements.get("#dataEnrollmentCode").value = "codigo-temporal";
+
+  await handlers.get("#enrollEmptyProfile:click")();
+
+  assert.deepEqual(requests.map(({ route }) => route), [
+    "/health",
+    "/v1/server-info",
+    "/v1/enroll",
+    "/v1/identity"
+  ]);
+  assert.equal(requests[2].body.deviceName, "PC principal");
+  assert.equal(requests[2].body.code, "codigo-temporal");
+  assert.equal(nativeProfile.apiOrigin, "https://localhost:3443");
+  assert.equal(nativeProfile.credential, token);
+  assert.equal(nativeProfile.deviceId, "device-id");
+  assert.equal(elements.get("#dataEnrollmentCode").value, "");
+  assert.match(elements.get("#emptyEnrollmentStatus").textContent, /Perfil vacío enrolado/);
+  assert.equal(elements.get("#importFile").files.length, 0);
+});
+
 test("reconnect updates a saved API origin only when server and device identity match", async () => {
   const serverId = "11111111-1111-4111-8111-111111111111";
   const workspaceId = "22222222-2222-4222-8222-222222222222";

@@ -14,9 +14,12 @@
   const USER_ACCUMULATES_BONUSES_KEY = "userAccumulatesBonuses";
   const USER_BLOCKED_KEY = "userBlocked";
   const USER_WITHDRAWAL_LIMIT_KEY = "userWithdrawalLimit";
+  const LAST_CREATE_DESTINATION_KEY = "lastCreateUserDestinationId";
   const USER_RELATED_CONTACTS_KEY = "userRelatedContacts";
   const CONTACT_VISUAL_TAGS_KEY = "contactVisualTags";
   const DEFAULT_WITHDRAWAL_LIMIT = 150000;
+  const DEFAULT_WITHDRAWAL_LIMIT_KEY = "defaultWithdrawalLimit";
+  let defaultWithdrawalLimit = DEFAULT_WITHDRAWAL_LIMIT;
   const HIDDEN_ADVERTISING_PROFILES_KEY = "hiddenAdvertisingProfiles";
   const PROFILE_ID_PATTERN =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -75,6 +78,7 @@
   let remoteCreateDestinations = [];
   let remoteCreateDestinationsLoaded = false;
   let remoteCreateDestinationsLoadPromise = null;
+  let lastCreateDestinationSaveQueue = Promise.resolve();
   let contactFlowCounters = { arrived: 0, derived: {}, countedNumbers: [], panels: [] };
   let contactFlowCounterRows = new Map();
   let contactFlowDerivedRows = null;
@@ -196,15 +200,23 @@
     "ganamosLegacySuffixes",
     "multiPanelSuffix",
     "multiPanelLegacySuffixes",
-    ACTIVE_BONUS_CONFIG_KEY
+    ACTIVE_BONUS_CONFIG_KEY,
+    DEFAULT_WITHDRAWAL_LIMIT_KEY
   ])
     .then(({
       ganamosSuffix,
       ganamosLegacySuffixes,
       multiPanelSuffix,
       multiPanelLegacySuffixes,
-      activeBonusConfig
+      activeBonusConfig,
+      defaultWithdrawalLimit: storedDefaultWithdrawalLimit
     }) => {
+      defaultWithdrawalLimit = Number.isFinite(storedDefaultWithdrawalLimit) && storedDefaultWithdrawalLimit >= 0
+        ? storedDefaultWithdrawalLimit
+        : DEFAULT_WITHDRAWAL_LIMIT;
+      void refreshActiveUserSettings({
+        [DEFAULT_WITHDRAWAL_LIMIT_KEY]: { newValue: defaultWithdrawalLimit }
+      });
       activeBonusConfigCache = activeBonusConfig == null ? null : validateActiveBonusConfig(activeBonusConfig) || null;
       markUnreadAfterStatusUpdateEnabled =
         activeBonusConfigCache?.[MARK_UNREAD_AFTER_STATUS_UPDATE_KEY] === true;
@@ -220,6 +232,13 @@
     .catch((error) => console.error("[Ganamos balance extension] No se pudieron cargar los sufijos de plataformas.", error));
 
   stateStorage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes[DEFAULT_WITHDRAWAL_LIMIT_KEY]) {
+      const nextDefault = changes[DEFAULT_WITHDRAWAL_LIMIT_KEY].newValue;
+      defaultWithdrawalLimit = Number.isFinite(nextDefault) && nextDefault >= 0
+        ? nextDefault
+        : DEFAULT_WITHDRAWAL_LIMIT;
+      void refreshActiveUserSettings(changes);
+    }
     if (areaName === "local" && changes[ACTIVE_BONUS_CONFIG_KEY]) {
       activeBonusConfigCache = changes[ACTIVE_BONUS_CONFIG_KEY].newValue == null
         ? null
@@ -866,7 +885,8 @@
     const relevantKeys = settingNames.flatMap((setting) =>
       preferenceId.accounts.map((account) => getUserAccountSettingKey(setting, account))
     );
-    if (!relevantKeys.some((key) => Object.hasOwn(changes, key))) return;
+    if (!relevantKeys.some((key) => Object.hasOwn(changes, key)) &&
+      !Object.hasOwn(changes, DEFAULT_WITHDRAWAL_LIMIT_KEY)) return;
 
     const accountsKey = host.dataset.accounts;
     const [
@@ -1051,7 +1071,7 @@
       "userWithdrawalLimit",
       getUserWithdrawalLimitKey,
       (value) => Number.isFinite(value) && value >= 0,
-      DEFAULT_WITHDRAWAL_LIMIT
+      defaultWithdrawalLimit
     );
   }
 
@@ -1352,8 +1372,8 @@
     indicator.title = Number.isFinite(amount) && amount >= 0
       ? `Monto máximo de retiro: $${formatBalance(amount)}`
       : "Monto máximo de retiro no disponible";
-    if (Number.isFinite(amount) && amount >= 0 && amount !== DEFAULT_WITHDRAWAL_LIMIT) {
-      indicator.dataset.comparison = amount < DEFAULT_WITHDRAWAL_LIMIT ? "below" : "above";
+    if (Number.isFinite(amount) && amount >= 0 && amount !== defaultWithdrawalLimit) {
+      indicator.dataset.comparison = amount < defaultWithdrawalLimit ? "below" : "above";
     } else {
       delete indicator.dataset.comparison;
     }
@@ -2732,7 +2752,7 @@
       if (withdrawal) void completePendingWithdrawal(withdrawal.id, details.timestamp);
       return;
     }
-    if (!messageText.includes("muchas gracias por su paciencia") ||
+    if (!messageText.includes("su paciencia") ||
       pendingWithdrawals.some((withdrawal) =>
         withdrawal.identity === details.contact.identity) ||
       pendingWithdrawals.some((withdrawal) => withdrawal.id === details.messageId)) return;
@@ -3363,7 +3383,7 @@
         messageContainer.textContent || "",
         ...[...textElements].map((element) => element.textContent || "")
       ].join("\n");
-      if (normalizeWithdrawalMessageText(text).includes("muchas gracias por su paciencia")) {
+      if (normalizeWithdrawalMessageText(text).includes("su paciencia")) {
         reportUntrackablePendingWithdrawal(
           metadataElement,
           "no se pudo identificar un nombre o usuario de la conversación",
@@ -3383,7 +3403,7 @@
       .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
       .toLocaleLowerCase();
     if (!timestamp) {
-      if (normalizeWithdrawalMessageText(text).includes("muchas gracias por su paciencia")) {
+      if (normalizeWithdrawalMessageText(text).includes("su paciencia")) {
         reportUntrackablePendingWithdrawal(
           metadataElement,
           "no se pudo interpretar su fecha",
@@ -6240,7 +6260,7 @@
     withdrawalLimitLabel.textContent = "Monto máximo";
     const withdrawalLimitInput = document.createElement("input");
     configureNumericInput(withdrawalLimitInput);
-    withdrawalLimitInput.value = formatBalance(DEFAULT_WITHDRAWAL_LIMIT);
+    withdrawalLimitInput.value = formatBalance(defaultWithdrawalLimit);
     withdrawalLimitInput.setAttribute("aria-label", "Monto máximo de retiro");
     withdrawalLimitLabel.append(createInputAffix(withdrawalLimitInput, "$"));
     const withdrawalLimitEntry = document.createElement("div");
@@ -6426,7 +6446,7 @@
     const defaultPlatform = host.dataset.defaultPlatform || "ganamos";
     title.textContent = platformUsernames[defaultPlatform] || "Chat";
     let storedMovements = [];
-    let savedWithdrawalLimit = DEFAULT_WITHDRAWAL_LIMIT;
+    let savedWithdrawalLimit = defaultWithdrawalLimit;
     let savedRelatedContacts = "";
 
     const loadSportBetsSetting = async () => {
@@ -10568,7 +10588,7 @@
     amountInput.focus();
   }
 
-  function openCreateUserDialog(
+  async function openCreateUserDialog(
     host,
     forcedPlatform = null,
     migration = null,
@@ -10586,6 +10606,27 @@
       (migration && (migration.platform !== forcedPlatform ||
         typeof migration.base !== "string" || !migration.base)) ||
       (initialAliasBase && typeof initialAliasBase !== "string")) return;
+    let lastSelectedDestinationId = "";
+    try {
+      await lastCreateDestinationSaveQueue;
+      const [stored] = await Promise.all([
+        stateStorage.get(LAST_CREATE_DESTINATION_KEY),
+        loadRemoteCreateDestinations()
+      ]);
+      if (typeof stored[LAST_CREATE_DESTINATION_KEY] === "string") {
+        lastSelectedDestinationId = stored[LAST_CREATE_DESTINATION_KEY];
+      }
+    } catch (error) {
+      console.error("[Ganamos balance extension] No se pudo cargar la última PC de creación.", error);
+      showToast(
+        host,
+        phone,
+        error.message || "No se pudo cargar la última PC seleccionada.",
+        "error"
+      );
+      return;
+    }
+    if (host.dataset.accounts !== accountsKey || !root.isConnected) return;
     root.replaceChildren();
 
     let selectedPlatform = forcedPlatform || "ganamos";
@@ -10612,7 +10653,9 @@
 
     const destinations = remoteCreateDestinations.filter((destination) =>
       typeof destination?.id === "string" && typeof destination.name === "string");
-    let selectedDestinationId = "";
+    let selectedDestinationId = destinations.some(
+      (destination) => destination.id === lastSelectedDestinationId
+    ) ? lastSelectedDestinationId : "";
     if (remoteCreateDestinations.length) {
       const destinationField = document.createElement("div");
       destinationField.className = "destination-field";
@@ -10629,7 +10672,10 @@
         button.textContent = destination?.name || `PC ${index}`;
         button.title = destination?.name || `PC ${index} no configurada`;
         button.disabled = !destination;
-        button.setAttribute("aria-pressed", "false");
+        button.setAttribute(
+          "aria-pressed",
+          String(destination?.id === selectedDestinationId)
+        );
         button.setAttribute("aria-label", destination
           ? `${migration ? "Migrar usuario en" : "Crear en"} ${destination.name}`
           : `PC ${index} no configurada`);
@@ -10640,6 +10686,19 @@
             option.setAttribute("aria-pressed", String(option === button));
           }
           updateGeneratedUsername();
+          lastCreateDestinationSaveQueue = lastCreateDestinationSaveQueue
+            .then(() => stateStorage.set({
+              [LAST_CREATE_DESTINATION_KEY]: destination.id
+            }))
+            .catch((error) => {
+              console.error("[Ganamos balance extension] No se pudo guardar la última PC de creación.", error);
+              showToast(
+                host,
+                phone,
+                error.message || "No se pudo guardar la PC seleccionada.",
+                "error"
+              );
+            });
         });
         destinationButtons.append(button);
       }

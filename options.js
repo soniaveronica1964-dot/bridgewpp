@@ -6,6 +6,7 @@ const ganamosLegacySuffixesInput = document.querySelector("#ganamosLegacySuffixe
 const multiPanelSuffixInput = document.querySelector("#multiPanelSuffix");
 const multiPanelLegacySuffixesInput = document.querySelector("#multiPanelLegacySuffixes");
 const userCreationPasswordInput = document.querySelector("#userCreationPassword");
+const defaultWithdrawalLimitInput = document.querySelector("#defaultWithdrawalLimit");
 const hint = document.querySelector("#hint");
 const status = document.querySelector("#status");
 const backupForm = document.querySelector("#backupForm");
@@ -37,6 +38,8 @@ const importPreviewElement = document.querySelector("#importPreview");
 const importStatusElement = document.querySelector("#importStatus");
 const reconnectDataApiButton = document.querySelector("#reconnectDataApi");
 const connectionStatusElement = document.querySelector("#connectionStatus");
+const enrollEmptyProfileButton = document.querySelector("#enrollEmptyProfile");
+const emptyEnrollmentStatusElement = document.querySelector("#emptyEnrollmentStatus");
 const sharedDecisionLabel = document.querySelector("#sharedDecisionLabel");
 const sharedDecisionSelect = document.querySelector("#sharedDataDecision");
 const previewImportButton = document.querySelector("#previewImport");
@@ -473,6 +476,20 @@ async function requestDataApi(origin, route, { method = "GET", body, credential 
   }
 }
 
+async function getVerifiedDataApiServer(origin) {
+  const health = await requestDataApi(origin, "/health");
+  if (health?.status !== "healthy" || health.apiVersion !== 1 || health.schemaVersion !== 11) {
+    throw new Error("La API no confirmó una versión compatible y el esquema de estado PostgreSQL.");
+  }
+  const serverInfo = await requestDataApi(origin, "/v1/server-info");
+  if (serverInfo?.tls !== true || serverInfo.apiVersion !== 1 || serverInfo.schemaVersion !== 11 ||
+    !/^[0-9a-f-]{36}$/i.test(serverInfo.serverId || "") ||
+    !/^[0-9a-f-]{36}$/i.test(serverInfo.workspaceId || "")) {
+    throw new Error("La identidad, versión o canal seguro de la API no coincide con lo esperado.");
+  }
+  return serverInfo;
+}
+
 async function ensureDataApiCredential(origin, serverInfo, { allowEnrollment = true } = {}) {
   const stored = await sendNativeHost({ command: "get" });
   const credential = stored.credential;
@@ -544,6 +561,28 @@ async function ensureDataApiCredential(origin, serverInfo, { allowEnrollment = t
   return { credential: enrollment.credential, identity };
 }
 
+enrollEmptyProfileButton.addEventListener("click", async () => {
+  enrollEmptyProfileButton.disabled = true;
+  emptyEnrollmentStatusElement.textContent = "";
+  try {
+    const origin = getDataApiOrigin(importApiOriginInput.value);
+    const permitted = await chrome.permissions.request({
+      origins: [getDataApiPermissionPattern(origin)]
+    });
+    if (!permitted) throw new Error("No se concedió permiso para conectarse a esta API HTTPS.");
+
+    const serverInfo = await getVerifiedDataApiServer(origin);
+    await ensureDataApiCredential(origin, serverInfo);
+    emptyEnrollmentStatusElement.textContent =
+      "Perfil vacío enrolado y conectado. No se importaron datos. Recargá esta página y WhatsApp Web.";
+  } catch (error) {
+    emptyEnrollmentStatusElement.textContent =
+      `No se pudo enrolar el perfil vacío: ${error.message}`;
+  } finally {
+    enrollEmptyProfileButton.disabled = false;
+  }
+});
+
 reconnectDataApiButton.addEventListener("click", async () => {
   reconnectDataApiButton.disabled = true;
   connectionStatusElement.textContent = "";
@@ -559,16 +598,7 @@ reconnectDataApiButton.addEventListener("click", async () => {
       throw new Error("Este perfil aún no está enrolado. Usá el flujo de importación para conectarlo.");
     }
 
-    const health = await requestDataApi(origin, "/health");
-    if (health?.status !== "healthy" || health.apiVersion !== 1 || health.schemaVersion !== 11) {
-      throw new Error("La API no confirmó una versión compatible y el esquema de estado PostgreSQL.");
-    }
-    const serverInfo = await requestDataApi(origin, "/v1/server-info");
-    if (serverInfo?.tls !== true || serverInfo.apiVersion !== 1 || serverInfo.schemaVersion !== 11 ||
-      !/^[0-9a-f-]{36}$/i.test(serverInfo.serverId || "") ||
-      !/^[0-9a-f-]{36}$/i.test(serverInfo.workspaceId || "")) {
-      throw new Error("La identidad, versión o canal seguro de la API no coincide con lo esperado.");
-    }
+    const serverInfo = await getVerifiedDataApiServer(origin);
 
     await ensureDataApiCredential(origin, serverInfo, { allowEnrollment: false });
     connectionStatusElement.textContent =
@@ -744,16 +774,7 @@ importForm.addEventListener("submit", async (event) => {
       throw new Error("El respaldo proviene de otro ID de extensión. Revisalo y marcá la confirmación explícita si corresponde.");
     }
     importStatusElement.textContent = "Comprobando identidad del servidor PostgreSQL...";
-    const health = await requestDataApi(origin, "/health");
-    if (health?.status !== "healthy" || health.apiVersion !== 1 || health.schemaVersion !== 11) {
-      throw new Error("La API no confirmó una versión compatible y el esquema de estado PostgreSQL.");
-    }
-    const serverInfo = await requestDataApi(origin, "/v1/server-info");
-    if (serverInfo?.tls !== true || serverInfo.apiVersion !== 1 || serverInfo.schemaVersion !== 11 ||
-      !/^[0-9a-f-]{36}$/i.test(serverInfo.serverId || "") ||
-      !/^[0-9a-f-]{36}$/i.test(serverInfo.workspaceId || "")) {
-      throw new Error("La identidad, versión o canal seguro de la API no coincide con lo esperado.");
-    }
+    const serverInfo = await getVerifiedDataApiServer(origin);
     const { credential, identity } = await ensureDataApiCredential(origin, serverInfo);
     importStatusElement.textContent = "Enviando la instantánea validada al staging cifrado...";
     const preview = await loadOrStageImport(origin, credential, archive);
@@ -1041,12 +1062,17 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   const token = tokenInput.value.trim();
   const ganamosSuffix = ganamosSuffixInput.value.trim().toLowerCase();
   const multiPanelSuffix = multiPanelSuffixInput.value.trim().toLowerCase();
+  const defaultWithdrawalLimit = Number(defaultWithdrawalLimitInput.value);
   if (!["standalone", "primary", "secondary"].includes(role)) {
     status.textContent = "Elegí un modo válido.";
     return;
   }
   if (!/^\d+$/.test(ganamosUserId)) {
     status.textContent = "Ingresá un ID de agente Ganamos válido, usando solo números.";
+    return;
+  }
+  if (!Number.isFinite(defaultWithdrawalLimit) || defaultWithdrawalLimit < 0) {
+    status.textContent = "Ingresá un monto máximo de retiro predeterminado válido.";
     return;
   }
   if (!/^[a-z]$/.test(ganamosSuffix) || !/^[a-z]$/.test(multiPanelSuffix) ||
@@ -1102,6 +1128,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
       multiPanelSuffix,
       multiPanelLegacySuffixes,
       userCreationPassword: userCreationPasswordInput.value,
+      defaultWithdrawalLimit,
       remoteCreateDestinations: remoteDestinations
     });
     const removedOrigins = previousOrigins.filter((origin) => !origins.includes(origin));
@@ -1121,6 +1148,7 @@ stateStorage.get([
   "multiPanelSuffix",
   "multiPanelLegacySuffixes",
   "userCreationPassword",
+  "defaultWithdrawalLimit",
   "remoteCreateDestinations"
 ])
   .then(({
@@ -1132,6 +1160,7 @@ stateStorage.get([
     multiPanelSuffix,
     multiPanelLegacySuffixes,
     userCreationPassword,
+    defaultWithdrawalLimit,
     remoteCreateDestinations
   }) => {
     roleInput.value = ["primary", "secondary"].includes(bridgeRole) ? bridgeRole : "standalone";
@@ -1149,6 +1178,9 @@ stateStorage.get([
       ? multiPanelLegacySuffixes
       : ["z", "w", "p", "b"].filter((suffix) => !activeSuffixes.includes(suffix)).join(", ");
     userCreationPasswordInput.value = typeof userCreationPassword === "string" ? userCreationPassword : "";
+    defaultWithdrawalLimitInput.value = Number.isFinite(defaultWithdrawalLimit) && defaultWithdrawalLimit >= 0
+      ? String(defaultWithdrawalLimit)
+      : "150000";
     populateRemoteDestinations(Array.isArray(remoteCreateDestinations) ? remoteCreateDestinations : []);
     updateHint();
   })
