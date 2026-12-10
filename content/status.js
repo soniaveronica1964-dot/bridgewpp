@@ -1,6 +1,7 @@
 (() => {
   const HOST_ID = "ganamos-status-replacer";
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+  const LATEST_STATUS_TIMESTAMP_KEY = "latestStatusUploadedAt";
   const STATUS_UPDATE_RECOVERY_KEY = "statusUpdateRecovery";
   const STATUS_UPDATE_RECOVERY_TTL_MS = 24 * 60 * 60_000;
   const STATUS_COUNT_PATTERN = /^Estado\s+(\d+)\s+de\s+(\d+)$/i;
@@ -16,6 +17,10 @@
   const sleep = (delay) => new Promise((resolve) => window.setTimeout(resolve, delay));
   let statusPageVisibilityScheduled = false;
   let statusUpdateInProgress = false;
+  let latestStatusUploadedAt = null;
+  let statusTimestampInitialized = false;
+  let statusListWasVisible = false;
+  let statusTimer;
 
   function getStatusImageFormat(bytes) {
     const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -93,6 +98,214 @@
     ].some((value) => typeof value === "string" &&
       expected.has(value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
         .replace(/\s+/g, " ").trim().toLowerCase()));
+  }
+
+  function parseStatusTimestampValue(value) {
+    if (typeof value !== "string" || !value.trim()) return null;
+    const normalized = value.normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    const relative = normalized.match(
+      /\b(?:hace\s+)?(un|una|uno|unos|unas|a|an|\d+)\s*(segundos?|seconds?|secs?|sec|minutos?|minutes?|mins?|min|horas?|hours?|hrs?|hr|dias?|days?|s|m|h|d)\b(?:\s+ago)?/
+    );
+    if (relative) {
+      const amount = /^\d+$/.test(relative[1])
+        ? Number(relative[1])
+        : 1;
+      const unit = relative[2];
+      const multiplier = /^(?:s|sec|secs|segundo|segundos|second|seconds)$/.test(unit)
+        ? 1000
+        : /^(?:m|min|mins|minuto|minutos|minute|minutes)$/.test(unit)
+          ? 60_000
+          : /^(?:h|hr|hrs|hora|horas|hour|hours)$/.test(unit)
+            ? 60 * 60_000
+            : 24 * 60 * 60_000;
+      return Date.now() - amount * multiplier;
+    }
+
+    if (/^(?:just now|ahora mismo|hace un momento)$/.test(normalized)) {
+      return Date.now();
+    }
+
+    const time = normalized.match(
+      /\b(?:(hoy|today|ayer|yesterday)\s+)?(?:(?:a las|a la(?:\(s\))?|at)\s+)?(\d{1,2}):(\d{2})(?:\s*([ap])\.?\s*m\.?)?$/
+    );
+    if (!time) return null;
+    let hours = Number(time[2]);
+    const minutes = Number(time[3]);
+    if (hours > 23 || minutes > 59) return null;
+    if (time[4]) {
+      if (hours < 1 || hours > 12) return null;
+      hours = hours % 12 + (time[4] === "p" ? 12 : 0);
+    }
+    const timestamp = new Date();
+    timestamp.setHours(hours, minutes, 0, 0);
+    if (/^(?:ayer|yesterday)$/.test(time[1] || "") ||
+      timestamp.getTime() > Date.now() + 60_000) {
+      timestamp.setDate(timestamp.getDate() - 1);
+    }
+    return timestamp.getTime();
+  }
+
+  function findLatestOwnStatusTimestamp() {
+    const header = findOwnStatusHeader();
+    if (!header) return null;
+    const sources = [
+      ...header.querySelectorAll("time[datetime],[aria-label],[title]"),
+      header
+    ];
+    for (const element of sources) {
+      const datetime = element.getAttribute("datetime");
+      if (datetime) {
+        const timestamp = /\d{4}-\d{2}-\d{2}/.test(datetime)
+          ? Date.parse(datetime)
+          : parseStatusTimestampValue(datetime);
+        if (timestamp !== null && Number.isFinite(timestamp)) return timestamp;
+      }
+      for (const value of [
+        element.getAttribute("aria-label"),
+        element.getAttribute("title"),
+        element.innerText,
+        element.textContent
+      ]) {
+        const timestamp = parseStatusTimestampValue(value);
+        if (timestamp !== null) return timestamp;
+        if (typeof value === "string") {
+          for (const line of value.split(/[\n,·]/)) {
+            const lineTimestamp = parseStatusTimestampValue(line);
+            if (lineTimestamp !== null) return lineTimestamp;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function formatStatusElapsedTime(elapsedMs) {
+    const elapsedSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+    const minutes = Math.floor(elapsedSeconds / 60);
+    const seconds = elapsedSeconds % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+
+  function setStatusButtonAgeColor(button, color) {
+    const attribute = "data-ganamos-status-age";
+    if (!color) {
+      for (const tintedButton of document.querySelectorAll(`[${attribute}]`)) {
+        tintedButton.removeAttribute(attribute);
+      }
+      return;
+    }
+
+    let style = document.getElementById("ganamos-status-button-age-style");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "ganamos-status-button-age-style";
+      style.textContent = `
+        button[${attribute}="orange"] { background-color: rgba(255, 159, 67, 0.28) !important; }
+        button[${attribute}="red"] { background-color: rgba(255, 77, 79, 0.28) !important; }
+      `;
+      document.documentElement.append(style);
+    }
+    if (button.getAttribute(attribute) !== color) {
+      button.setAttribute(attribute, color);
+    }
+    for (const tintedButton of document.querySelectorAll(`[${attribute}]`)) {
+      if (tintedButton !== button) tintedButton.removeAttribute(attribute);
+    }
+  }
+
+  function renderStatusTimer() {
+    if (!latestStatusUploadedAt) {
+      setStatusButtonAgeColor(null, null);
+      statusTimer?.remove();
+      return;
+    }
+    const navigationButton = findButton(/^Estados$/i);
+    if (!navigationButton) {
+      statusTimer?.remove();
+      return;
+    }
+    if (!statusTimer) {
+      statusTimer = document.createElement("span");
+      statusTimer.id = "ganamos-latest-status-timer";
+      statusTimer.setAttribute("aria-hidden", "true");
+      Object.assign(statusTimer.style, {
+        position: "fixed",
+        zIndex: "2147483647",
+        pointerEvents: "none",
+        font: "600 10px/13px Arial, sans-serif",
+        textAlign: "center",
+        whiteSpace: "nowrap",
+        textShadow: "0 1px 3px #000"
+      });
+      document.documentElement.append(statusTimer);
+    }
+    if (!statusTimer.isConnected) document.documentElement.append(statusTimer);
+    const elapsedMs = Math.max(0, Date.now() - latestStatusUploadedAt);
+    const elapsedMinutes = elapsedMs / 60_000;
+    const ageColor = elapsedMinutes > 60
+      ? "red"
+      : elapsedMinutes > 45
+        ? "orange"
+        : null;
+    setStatusButtonAgeColor(navigationButton, ageColor);
+    const rect = navigationButton.getBoundingClientRect();
+    statusTimer.textContent = formatStatusElapsedTime(elapsedMs);
+    const width = Math.max(38, statusTimer.scrollWidth);
+    statusTimer.style.left = `${rect.left + rect.width / 2 - width / 2}px`;
+    statusTimer.style.top = `${Math.max(0, rect.top - 14)}px`;
+    statusTimer.style.color = elapsedMinutes > 60
+      ? "#ff4d4f"
+      : elapsedMinutes > 45
+        ? "#ff9f43"
+        : "#ffffff";
+    statusTimer.title = `Último estado: ${statusTimer.textContent}`;
+    statusTimer.style.width = `${Math.max(38, statusTimer.scrollWidth)}px`;
+  }
+
+  async function saveLatestStatusTimestamp(timestamp) {
+    latestStatusUploadedAt = timestamp;
+    statusTimestampInitialized = true;
+    renderStatusTimer();
+    await chrome.storage.local.set({
+      [LATEST_STATUS_TIMESTAMP_KEY]: timestamp
+    });
+  }
+
+  async function synchronizeLatestStatusTimestamp() {
+    const readinessDeadline = Date.now() + 5_000;
+    while (findVisibleStatusHeader() && !findOwnStatusHeader() &&
+      !findVisibleEmptyStatusPrompt() && Date.now() < readinessDeadline) {
+      await sleep(150);
+    }
+    const timestamp = findLatestOwnStatusTimestamp();
+    if (timestamp === null) {
+      if (getOwnStatusPresence() !== "empty") return;
+      latestStatusUploadedAt = null;
+      statusTimestampInitialized = true;
+      statusTimer?.remove();
+      statusTimer = null;
+      try {
+        await chrome.storage.local.remove(LATEST_STATUS_TIMESTAMP_KEY);
+      } catch (error) {
+        console.error(
+          "[Ganamos balance extension] No se pudo borrar la hora de un estado eliminado.",
+          error
+        );
+      }
+      return;
+    }
+    try {
+      await saveLatestStatusTimestamp(timestamp);
+    } catch (error) {
+      console.error(
+        "[Ganamos balance extension] No se pudo guardar la hora del último estado.",
+        error
+      );
+    }
   }
 
   function hideExtensionOverlays() {
@@ -190,6 +403,14 @@
     statusPageVisibilityScheduled = true;
     window.requestAnimationFrame(() => {
       statusPageVisibilityScheduled = false;
+      const statusListVisible = Boolean(findVisibleStatusHeader());
+      if (statusListVisible && !statusListWasVisible) {
+        statusListWasVisible = true;
+        void synchronizeLatestStatusTimestamp();
+      } else if (!statusListVisible) {
+        statusListWasVisible = false;
+      }
+      renderStatusTimer();
       if (statusUpdateInProgress) return;
       const host = document.getElementById(HOST_ID);
       if (!host) return;
@@ -925,6 +1146,14 @@
       if (!count || count.total < previousStatusCount + 1) {
         throw new Error("WhatsApp no confirmó que la imagen enviada haya agregado una actualización.");
       }
+      try {
+        await saveLatestStatusTimestamp(Date.now());
+      } catch (error) {
+        console.error(
+          "[Ganamos balance extension] No se pudo guardar la hora de publicación del estado.",
+          error
+        );
+      }
     } finally {
       await closeStatusViewerIfOpen();
     }
@@ -1128,6 +1357,8 @@
             error
           );
         }
+      } else {
+        await synchronizeLatestStatusTimestamp();
       }
     } catch (error) {
       operationError = error;
@@ -1890,16 +2121,54 @@
     shadow.append(style, openButton, popup, runProgress);
     document.documentElement.append(host);
     scheduleStatusPageVisibilityUpdate();
-    const observer = new MutationObserver(scheduleStatusPageVisibilityUpdate);
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["aria-label", "data-testid", "class"]
-    });
-    window.addEventListener("resize", scheduleStatusPageVisibilityUpdate);
-    window.addEventListener("scroll", scheduleStatusPageVisibilityUpdate, true);
   }
+
+  const statusTimerObserver = new MutationObserver((mutations) => {
+    const timerSelector = "#ganamos-latest-status-timer";
+    const relevantMutation = mutations.some((mutation) => {
+      const target = mutation.target instanceof Element
+        ? mutation.target
+        : mutation.target.parentElement;
+      if (target?.closest(timerSelector)) return false;
+      const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
+      return !changedNodes.length || changedNodes.some((node) =>
+        node !== statusTimer && !(node instanceof Element &&
+          (node.matches(timerSelector) || node.closest(timerSelector))));
+    });
+    if (relevantMutation) scheduleStatusPageVisibilityUpdate();
+  });
+  statusTimerObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["aria-label", "data-testid", "class"]
+  });
+  window.addEventListener("resize", scheduleStatusPageVisibilityUpdate);
+  window.addEventListener("scroll", scheduleStatusPageVisibilityUpdate, true);
+  document.addEventListener("visibilitychange", scheduleStatusPageVisibilityUpdate);
+  window.setInterval(renderStatusTimer, 1000);
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" ||
+      !Object.prototype.hasOwnProperty.call(changes, LATEST_STATUS_TIMESTAMP_KEY)) return;
+    const timestamp = changes[LATEST_STATUS_TIMESTAMP_KEY].newValue;
+    latestStatusUploadedAt = Number.isSafeInteger(timestamp) ? timestamp : null;
+    statusTimestampInitialized = true;
+    renderStatusTimer();
+  });
+  chrome.storage.local.get(LATEST_STATUS_TIMESTAMP_KEY)
+    .then((stored) => {
+      if (!statusTimestampInitialized) {
+        const timestamp = stored[LATEST_STATUS_TIMESTAMP_KEY];
+        latestStatusUploadedAt = Number.isSafeInteger(timestamp) ? timestamp : null;
+        statusTimestampInitialized = true;
+      }
+      renderStatusTimer();
+    })
+    .catch((error) => console.error(
+      "[Ganamos balance extension] No se pudo cargar la hora del último estado.",
+      error
+    ));
+  scheduleStatusPageVisibilityUpdate();
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type !== "STATUS_UPDATE_LOCAL_EXECUTE") return;
