@@ -7,6 +7,9 @@
   const ACTIVE_BONUS_HOST_ID = "ganamos-active-bonus";
   const CHAT_FILTER_REPLACEMENT_ID = "bridgewpp-chat-filter-replacement";
   const ARCHIVED_CHAT_BUTTON_CLONE_ID = "bridgewpp-archived-chat-button";
+  const PENDING_WITHDRAWAL_YELLOW_AGE_MS = 7 * 60_000;
+  const PENDING_WITHDRAWAL_ORANGE_AGE_MS = 10 * 60_000;
+  const PENDING_WITHDRAWAL_RED_AGE_MS = 15 * 60_000;
   const ACTIVE_BONUS_CONFIG_KEY = "activeBonusConfig";
   const PLATFORM_OUTAGE_CONFIG_KEY = "platformOutageConfig";
   const SPORT_BETS_DISABLED_USERS_KEY = "sportBetsDisabledUsers";
@@ -99,6 +102,7 @@
   let pendingWithdrawalsCountBadge = null;
   let pendingWithdrawalsRenderedSignature = null;
   let pendingWithdrawalsTimer = null;
+  let pendingWithdrawalColorTimer = null;
   let pendingWithdrawalBalanceRefreshInProgress = false;
   let topUserBalancesRefreshInProgress = false;
   let topUserBalancesExpanded = false;
@@ -537,6 +541,160 @@
     button.style.borderColor = selected ? "#008069" : "#3b4a54";
   }
 
+  function localizeArchivedUiElement(element) {
+    const textLabelElement = element.matches(
+      'button, [role="button"], [role="tab"], [role="heading"], h1, h2, h3'
+    );
+    if (element.closest(
+      '[data-testid*="msg"], [data-testid*="message"], .message-in, .message-out'
+    )) return;
+
+    const alreadyLocalized = element.dataset.bridgewppArchivedUiLabel === "true";
+    const labels = [
+      element.getAttribute("aria-label"),
+      element.getAttribute("title"),
+      ...(textLabelElement ? [element.textContent] : [])
+    ].filter(Boolean);
+    const hasArchivedLabel = labels.some((label) =>
+      /\b(?:Archivados?|Archived)\b/i.test(label)
+    );
+
+    let changed = false;
+    if (hasArchivedLabel) {
+      for (const attribute of ["aria-label", "title"]) {
+        const value = element.getAttribute(attribute);
+        if (!value) continue;
+        const localized = value.replace(/\b(?:Archivados?|Archived)\b/gi, "Retiros");
+        if (localized !== value) {
+          element.setAttribute(attribute, localized);
+          changed = true;
+        }
+      }
+    }
+
+    if (textLabelElement && (hasArchivedLabel || alreadyLocalized)) {
+      const labelPattern = alreadyLocalized
+        ? /\b(?:Archivados?|Archived|Retiros)\b/gi
+        : /\b(?:Archivados?|Archived)\b/gi;
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const textNodes = [];
+      let textNode;
+      while ((textNode = walker.nextNode())) textNodes.push(textNode);
+      for (textNode of textNodes) {
+        if (textNode.parentElement.closest('[data-bridgewpp-withdrawal-label="true"]')) {
+          continue;
+        }
+        labelPattern.lastIndex = 0;
+        const value = textNode.nodeValue;
+        const fragment = document.createDocumentFragment();
+        let lastIndex = 0;
+        let textChanged = false;
+        let match;
+        while ((match = labelPattern.exec(value))) {
+          if (match.index > lastIndex) {
+            fragment.append(document.createTextNode(value.slice(lastIndex, match.index)));
+          }
+          const label = document.createElement("span");
+          label.dataset.bridgewppWithdrawalLabel = "true";
+          label.textContent = "Retiros";
+          fragment.append(label);
+          lastIndex = match.index + match[0].length;
+          textChanged = true;
+        }
+        if (!textChanged) continue;
+        if (lastIndex < value.length) {
+          fragment.append(document.createTextNode(value.slice(lastIndex)));
+        }
+        textNode.replaceWith(fragment);
+        changed = true;
+      }
+    }
+    if (changed) element.dataset.bridgewppArchivedUiLabel = "true";
+    updateArchivedWithdrawalLabel(element);
+  }
+
+  function getPendingWithdrawalLabelColor(now = Date.now()) {
+    if (!pendingWithdrawalsLoaded || !pendingWithdrawals.length) return "";
+    const oldestCreatedAt = Math.min(
+      ...pendingWithdrawals.map(({ createdAt }) => createdAt)
+    );
+    const age = Math.max(0, now - oldestCreatedAt);
+    if (age >= PENDING_WITHDRAWAL_RED_AGE_MS) return "rgb(244, 67, 54)";
+    if (age >= PENDING_WITHDRAWAL_ORANGE_AGE_MS) return "rgb(255, 152, 0)";
+    if (age >= PENDING_WITHDRAWAL_YELLOW_AGE_MS) return "rgb(244, 197, 66)";
+    return "";
+  }
+
+  function updateArchivedWithdrawalLabel(root = document, now = Date.now()) {
+    const controls = [];
+    if (root instanceof Element &&
+      root.matches('[data-bridgewpp-archived-ui-label="true"]')) {
+      controls.push(root);
+    }
+    controls.push(...root.querySelectorAll(
+      '[data-bridgewpp-archived-ui-label="true"]'
+    ));
+
+    const labels = [];
+    if (root instanceof Element &&
+      root.matches('[data-bridgewpp-withdrawal-label="true"]')) {
+      labels.push(root);
+    }
+    labels.push(...root.querySelectorAll('[data-bridgewpp-withdrawal-label="true"]'));
+    const color = getPendingWithdrawalLabelColor(now);
+    const labelText = pendingWithdrawalsLoaded && pendingWithdrawals.length
+      ? "Retiros Pendientes"
+      : "Retiros";
+    for (const control of controls) {
+      for (const attribute of ["aria-label", "title"]) {
+        const value = control.getAttribute(attribute);
+        if (!value) continue;
+        const localized = value.replace(
+          /\bRetiros(?:\s+Pendientes)?\b/gi,
+          labelText
+        );
+        if (localized !== value) control.setAttribute(attribute, localized);
+      }
+    }
+    for (const label of labels) {
+      if (label.textContent !== labelText) label.textContent = labelText;
+      if (label.style.color !== color) label.style.color = color;
+    }
+  }
+
+  function refreshPendingWithdrawalLabelColor() {
+    if (pendingWithdrawalColorTimer !== null) {
+      window.clearTimeout(pendingWithdrawalColorTimer);
+      pendingWithdrawalColorTimer = null;
+    }
+    const now = Date.now();
+    updateArchivedWithdrawalLabel(document, now);
+    if (!pendingWithdrawalsLoaded || !pendingWithdrawals.length) return;
+
+    const oldestCreatedAt = Math.min(
+      ...pendingWithdrawals.map(({ createdAt }) => createdAt)
+    );
+    const nextThresholdAt = [
+      oldestCreatedAt + PENDING_WITHDRAWAL_YELLOW_AGE_MS,
+      oldestCreatedAt + PENDING_WITHDRAWAL_ORANGE_AGE_MS,
+      oldestCreatedAt + PENDING_WITHDRAWAL_RED_AGE_MS
+    ].find((thresholdAt) => thresholdAt > now);
+    if (nextThresholdAt === undefined) return;
+
+    pendingWithdrawalColorTimer = window.setTimeout(() => {
+      pendingWithdrawalColorTimer = null;
+      refreshPendingWithdrawalLabelColor();
+    }, nextThresholdAt - now);
+  }
+
+  function localizeArchivedUiLabels() {
+    for (const element of document.querySelectorAll(
+      'button, [role="button"], [role="tab"], [role="heading"], h1, h2, h3, [title], [aria-label]'
+    )) {
+      localizeArchivedUiElement(element);
+    }
+  }
+
   function findNativeArchivedChatButton(sidebar) {
     const identified = sidebar.querySelector(
       '[data-testid="chatlist-panel-archived-button"]'
@@ -546,7 +704,7 @@
     }
     return [...sidebar.querySelectorAll("button")].find((button) =>
       button.id !== ARCHIVED_CHAT_BUTTON_CLONE_ID &&
-        /^Archivados?$|^Archived$/i.test(
+        /^(?:Archivados?|Archived|Retiros?)(?:\s|$)/i.test(
           (button.getAttribute("aria-label") || button.textContent || "")
             .replace(/\s+/g, " ")
             .trim()
@@ -618,6 +776,7 @@
     clone.dataset.navigationPending = "false";
     clone.removeAttribute("data-testid");
     clone.removeAttribute("data-tab");
+    localizeArchivedUiElement(clone);
     clone.addEventListener("click", () => clickNativeArchivedChatButton(clone));
     return clone;
   }
@@ -625,6 +784,7 @@
   function updateArchivedChatButton(sidebar, nativeBar, unreadFilter) {
     const nativeButton = findNativeArchivedChatButton(sidebar);
     if (nativeButton) {
+      localizeArchivedUiElement(nativeButton);
       archivedChatButtonTemplate = nativeButton.cloneNode(true);
       observeArchivedButtonNavigation(nativeButton);
     }
@@ -647,6 +807,7 @@
   function hideChatFilters() {
     const sidebar = document.querySelector("#pane-side");
     if (!sidebar) return;
+    localizeArchivedUiLabels();
 
     for (let ancestor = sidebar, depth = 0;
       ancestor && ancestor !== document.documentElement && depth < 6;
@@ -682,6 +843,63 @@
       );
       return;
     }
+  }
+
+  function hideTargetIntroPanel() {
+    for (const card of document.querySelectorAll(
+      '[data-testid="intro_panel_v2_title_card"]'
+    )) {
+      card.style.setProperty("display", "none", "important");
+    }
+  }
+
+  function shrinkReadChatsIllustration() {
+    for (const title of document.querySelectorAll("svg title")) {
+      if (title.textContent.trim() !== "wds-ill-read-chats-tick") continue;
+      const svg = title.closest("svg");
+      if (!svg) continue;
+      svg.style.setProperty("width", "114px", "important");
+      svg.style.setProperty("height", "76px", "important");
+    }
+  }
+
+  function ensureCompactIntroActionStyles() {
+    if (document.getElementById("bridgewpp-compact-intro-actions")) return;
+    const style = document.createElement("style");
+    style.id = "bridgewpp-compact-intro-actions";
+    style.textContent = `
+      [data-testid="intro-panel-empty-state-action-tile-group"] {
+        display: grid !important;
+        grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+        width: 100% !important;
+        max-width: 360px !important;
+        box-sizing: border-box !important;
+        padding: 6px !important;
+      }
+      [data-testid="intro-panel-empty-state-action-tile-group"] > div {
+        grid-column: span 2 !important;
+        width: 100% !important;
+        min-width: 0 !important;
+      }
+      [data-testid="intro-panel-empty-state-action-tile-group"] > div:nth-child(4) {
+        grid-column: 2 / span 2 !important;
+      }
+      [data-testid="intro-panel-empty-state-action-tile-group"] > div:nth-child(5) {
+        grid-column: 4 / span 2 !important;
+      }
+      [data-testid="intro-panel-empty-state-action-tile-group"] button {
+        width: 100% !important;
+        min-width: 0 !important;
+        min-height: 64px !important;
+        height: 64px !important;
+      }
+      [data-testid="intro-panel-empty-state-action-tile-group"] button > div {
+        min-height: 64px !important;
+        height: 64px !important;
+      }
+    `;
+    (document.head || document.documentElement).append(style);
   }
 
   function isRenderedVisible(element) {
@@ -2837,6 +3055,7 @@
   }
 
   function renderPendingWithdrawals() {
+    refreshPendingWithdrawalLabelColor();
     const host = document.getElementById(PENDING_WITHDRAWALS_HOST_ID);
     if (!host || !pendingWithdrawalsToggle || !pendingWithdrawalsLabel ||
       !pendingWithdrawalsCountBadge || !pendingWithdrawalsList) return;
@@ -11805,6 +12024,8 @@
         child !== side && !child.contains(side) && isVisible(child)
       );
       if (headerSiblings.some((element) =>
+        element.matches('[data-bridgewpp-archived-ui-label="true"]') ||
+        element.querySelector('[data-bridgewpp-archived-ui-label="true"]') ||
         /^(?:Archivados|Archived)(?:\s|$)/i.test(
           (element.innerText || "").replace(/\s+/g, " ").trim()
         ))) {
@@ -12021,6 +12242,9 @@
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
+      hideTargetIntroPanel();
+      shrinkReadChatsIllustration();
+      ensureCompactIntroActionStyles();
       hideChatFilters();
       trackChatClose();
       trackArchivedViewExit();
@@ -12135,6 +12359,9 @@
     void refreshMultiPanelAgentBalance(agentBalanceHost);
     void refreshPendingWithdrawalBalances();
   }, AGENT_BALANCE_AUTO_REFRESH_INTERVAL_MS);
+  hideTargetIntroPanel();
+  shrinkReadChatsIllustration();
+  ensureCompactIntroActionStyles();
   hideChatFilters();
   updateContact();
 })();

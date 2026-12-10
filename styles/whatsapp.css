@@ -3,6 +3,11 @@
   font-style: normal;
 }
 
+/* WhatsApp calls and video calls introduction card. */
+[data-testid="intro_panel_v2_title_card"] {
+  display: none !important;
+}
+
 :host {
   position: fixed;
   z-index: 2147483647;
