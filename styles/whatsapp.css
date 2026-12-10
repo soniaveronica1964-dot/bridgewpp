@@ -755,6 +755,8 @@
 }
 
 .active-bonus-button {
+  position: relative;
+  z-index: 1;
   display: grid;
   place-items: center;
   box-sizing: border-box;
@@ -770,6 +772,18 @@
   font-size: 17px;
 }
 
+.active-bonus-surface {
+  position: absolute;
+  z-index: 0;
+  top: -112px;
+  left: -12px;
+  width: 64px;
+  height: 170px;
+  border-radius: 9px;
+  background: #1c1f1e;
+  pointer-events: none;
+}
+
 .active-bonus-button:hover:not(:disabled),
 .active-bonus-button[aria-pressed="true"] {
   border-color: transparent;
@@ -781,14 +795,19 @@
 }
 
 .active-bonus-indicators {
+  box-sizing: border-box;
   position: absolute;
+  z-index: 1;
   top: -108px;
   left: -7px;
   display: grid;
   justify-items: center;
   gap: 5px;
   width: 52px;
+  padding: 4px 0;
+  border-radius: 8px;
   color: #667270;
+  background: #1c1f1e;
   pointer-events: none;
 }
 
@@ -867,7 +886,7 @@
 
 .active-bonus-setting-indicators {
   display: grid;
-  grid-template-columns: repeat(2, 19px);
+  grid-template-columns: repeat(2, 21px);
   justify-items: center;
   gap: 5px;
 }
@@ -876,8 +895,8 @@
 .active-bonus-indicator--invert,
 .active-bonus-indicator--unread,
 .active-bonus-indicator--mouse {
-  width: 19px;
-  height: 19px;
+  width: 21px;
+  height: 21px;
 }
 
 .active-bonus-indicator svg {
@@ -972,6 +991,7 @@
 
 .active-bonus-percent-label {
   position: absolute;
+  z-index: 1;
   top: -17px;
   left: -22px;
   width: 84px;
@@ -992,6 +1012,8 @@
 }
 
 .active-bonus-type-label {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 72px;
   margin: 0 0 0 -17px;

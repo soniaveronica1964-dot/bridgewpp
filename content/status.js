@@ -185,9 +185,15 @@
 
   function formatStatusElapsedTime(elapsedMs) {
     const elapsedSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
-    const minutes = Math.floor(elapsedSeconds / 60);
+    const totalMinutes = Math.floor(elapsedSeconds / 60);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
     const seconds = elapsedSeconds % 60;
-    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+    const formattedMinutes = String(hours ? minutes : totalMinutes).padStart(2, "0");
+    const formattedSeconds = String(seconds).padStart(2, "0");
+    return hours
+      ? `${hours}:${formattedMinutes}:${formattedSeconds}`
+      : `${formattedMinutes}:${formattedSeconds}`;
   }
 
   function setStatusButtonAgeColor(button, color) {
@@ -256,7 +262,7 @@
     statusTimer.textContent = formatStatusElapsedTime(elapsedMs);
     const width = Math.max(38, statusTimer.scrollWidth);
     statusTimer.style.left = `${rect.left + rect.width / 2 - width / 2}px`;
-    statusTimer.style.top = `${Math.max(0, rect.top - 14)}px`;
+    statusTimer.style.top = `${Math.max(0, rect.top - 11)}px`;
     statusTimer.style.color = elapsedMinutes > 70
       ? "#ff4d4f"
       : elapsedMinutes > 55

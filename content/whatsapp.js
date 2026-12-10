@@ -5485,6 +5485,9 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "active-bonus-button";
+    const surface = document.createElement("div");
+    surface.className = "active-bonus-surface";
+    surface.setAttribute("aria-hidden", "true");
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     icon.setAttribute("viewBox", "0 0 24 24");
     icon.setAttribute("aria-hidden", "true");
@@ -5612,7 +5615,7 @@
     label.className = "active-bonus-type-label";
     const root = document.createElement("div");
     root.className = "active-bonus-dialog-root";
-    shadow.append(stylesheet, button, indicators, percentLabel, label, root);
+    shadow.append(stylesheet, surface, button, indicators, percentLabel, label, root);
     button.style.pointerEvents = "auto";
     root.style.pointerEvents = "auto";
     document.documentElement.append(host);
