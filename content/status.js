@@ -246,9 +246,9 @@
     if (!statusTimer.isConnected) document.documentElement.append(statusTimer);
     const elapsedMs = Math.max(0, Date.now() - latestStatusUploadedAt);
     const elapsedMinutes = elapsedMs / 60_000;
-    const ageColor = elapsedMinutes > 60
+    const ageColor = elapsedMinutes > 70
       ? "red"
-      : elapsedMinutes > 45
+      : elapsedMinutes > 55
         ? "orange"
         : null;
     setStatusButtonAgeColor(navigationButton, ageColor);
@@ -257,9 +257,9 @@
     const width = Math.max(38, statusTimer.scrollWidth);
     statusTimer.style.left = `${rect.left + rect.width / 2 - width / 2}px`;
     statusTimer.style.top = `${Math.max(0, rect.top - 14)}px`;
-    statusTimer.style.color = elapsedMinutes > 60
+    statusTimer.style.color = elapsedMinutes > 70
       ? "#ff4d4f"
-      : elapsedMinutes > 45
+      : elapsedMinutes > 55
         ? "#ff9f43"
         : "#ffffff";
     statusTimer.title = `Último estado: ${statusTimer.textContent}`;

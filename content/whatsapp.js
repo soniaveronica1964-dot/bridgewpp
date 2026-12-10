@@ -276,11 +276,11 @@
     }
     if (areaName === "local" && changes[PLATFORM_OUTAGE_CONFIG_KEY]) {
       try {
-        platformOutageConfig = validatePlatformOutageConfig(
-          changes[PLATFORM_OUTAGE_CONFIG_KEY].newValue
-        );
         const outageHost = document.getElementById(ACTIVE_BONUS_HOST_ID);
-        if (outageHost) renderPlatformOutageConfig(outageHost);
+        applyPlatformOutageConfig(
+          changes[PLATFORM_OUTAGE_CONFIG_KEY].newValue,
+          outageHost
+        );
       } catch (error) {
         console.error(
           "[Ganamos balance extension] No se pudo aplicar la configuración de plataformas caídas.",
@@ -1787,21 +1787,27 @@
     }
   }
 
-  function getPlatformFromToastContext(username, toastKey) {
+  function getPlatformFromToastContext(username, toastKey, message, platformContext = null) {
+    if (platformContext === "ganamos" || platformContext === "multipanel") {
+      return platformContext;
+    }
     const platformCandidates = [
       typeof username === "string" ? username : "",
-      typeof toastKey === "string" ? toastKey : ""
+      typeof toastKey === "string" ? toastKey : "",
+      typeof message === "string" ? message : ""
     ];
     for (const candidate of platformCandidates) {
-      const normalizedCandidate = candidate.toLowerCase();
-      if (normalizedCandidate.includes("ganamos")) return "ganamos";
-      if (normalizedCandidate.includes("multipanel")) return "multipanel";
+      const hasGanamos = /\bganamos\b/i.test(candidate);
+      const hasMultiPanel = /multi[\s_-]?panel/i.test(candidate);
+      if (hasGanamos !== hasMultiPanel) return hasGanamos ? "ganamos" : "multipanel";
     }
     return null;
   }
 
-  function showToast(_host, username, message, type, toastKey = username) {
-    const platform = type === "error" ? getPlatformFromToastContext(username, toastKey) : null;
+  function showToast(_host, username, message, type, toastKey = username, platformContext = null) {
+    const platform = type === "error"
+      ? getPlatformFromToastContext(username, toastKey, message, platformContext)
+      : null;
     if (platform && platformOutageConfig[platform]) return;
 
     const root = getToastStack();
@@ -1817,6 +1823,7 @@
     toast.className = `toast toast-${type}`;
     toast.dataset.username = username;
     toast.dataset.toastKey = toastKey;
+    if (platform) toast.dataset.platform = platform;
     toast.setAttribute("role", type === "error" ? "alert" : "status");
     const text = document.createElement("span");
     text.className = "toast-message";
@@ -1854,6 +1861,19 @@
     syncToastVisibility(root);
   }
 
+  function dismissPlatformErrorToasts(platform) {
+    const root = document.getElementById(TOAST_HOST_ID)?.shadowRoot?.querySelector(".toast-stack");
+    if (!root) return;
+    for (const toast of [...root.querySelectorAll(".toast:not(.toast-summary)")]) {
+      const toastPlatform = toast.dataset.platform ||
+        getPlatformFromToastContext(toast.dataset.username, toast.dataset.toastKey, toast.textContent);
+      if (toastPlatform !== platform) continue;
+      window.clearTimeout(toast.dismissTimer);
+      toast.remove();
+    }
+    syncToastVisibility(root);
+  }
+
   function reportAgentBalanceError(platform, message) {
     if (agentBalanceToastErrors[platform] === message) return;
     agentBalanceToastErrors[platform] = message;
@@ -1862,7 +1882,8 @@
       platform === "ganamos" ? "Ganamos" : "MultiPanel",
       message,
       "error",
-      `agent-balance:${platform}`
+      `agent-balance:${platform}`,
+      platform
     );
   }
 
@@ -1874,6 +1895,10 @@
   function applySharedAgentBalanceUpdate(platform, balance, currency = "") {
     const host = document.getElementById(AGENT_BALANCE_HOST_ID);
     if (!host?.shadowRoot) return;
+    if (platformOutageConfig[platform]) {
+      setAgentBalanceUnavailable(host, platform);
+      return;
+    }
     const label = host.shadowRoot.querySelector(`.agent-balance-label[data-platform="${platform}"]`);
     const amount = host.shadowRoot.querySelector(`.agent-balance-amount[data-platform="${platform}"]`);
     if (!label || !amount) return;
@@ -2618,8 +2643,8 @@
       const state = host.balanceStates?.[platform];
       const amount = parseBalance(state?.balance);
       balances[platform] = {
-        amount,
-        checked: amount !== null || Boolean(state?.error)
+        amount: platformOutageConfig[platform] ? null : amount,
+        checked: platformOutageConfig[platform] || amount !== null || Boolean(state?.error)
       };
     }
     return balances;
@@ -2633,7 +2658,8 @@
     try {
       await Promise.all(pendingWithdrawals.flatMap((withdrawal) =>
         ["ganamos", "multipanel"]
-          .filter((platform) => Boolean(withdrawal.accounts[platform]))
+          .filter((platform) =>
+            Boolean(withdrawal.accounts[platform]) && !platformOutageConfig[platform])
           .map(async (platform) => {
             const username = withdrawal.accounts[platform];
             try {
@@ -2679,8 +2705,11 @@
       .map((platform) => ({
         platform,
         username: withdrawal.accounts?.[platform],
-        balance: withdrawal.balances?.[platform]?.amount ?? null,
-        checked: withdrawal.balances?.[platform]?.checked === true
+        balance: platformOutageConfig[platform]
+          ? null
+          : withdrawal.balances?.[platform]?.amount ?? null,
+        checked: platformOutageConfig[platform] ||
+          withdrawal.balances?.[platform]?.checked === true
       }))
       .filter(({ username }) => username);
     if (!accounts.length) return [withdrawal.name];
@@ -2993,6 +3022,14 @@
       title.className = "top-user-balances-platform-title";
       title.textContent = label;
       section.append(title);
+      if (platformOutageConfig[platform]) {
+        const message = document.createElement("div");
+        message.className = "top-user-balances-message";
+        message.textContent = "No disponible: plataforma marcada como caída.";
+        section.append(message);
+        topUserBalancesContent.append(section);
+        continue;
+      }
       const error = topUserBalancesData.errors[platform];
       const sortedUsers = [...topUserBalancesData[platform]]
         .sort((first, second) => second.balance - first.balance);
@@ -3115,6 +3152,12 @@
       }
 
       await Promise.all(platforms.map(async (platform) => {
+        if (platformOutageConfig[platform]) {
+          topUserBalancesData[platform] = [];
+          delete topUserBalancesData.errors[platform];
+          renderTopUserBalances();
+          return;
+        }
         try {
           const response = await chrome.runtime.sendMessage({
             type: "TOP_USER_BALANCES_REQUEST",
@@ -3125,6 +3168,12 @@
           }
           if (!Array.isArray(response.users)) {
             throw new Error("La respuesta de la plataforma no contiene usuarios válidos.");
+          }
+          if (platformOutageConfig[platform]) {
+            topUserBalancesData[platform] = [];
+            delete topUserBalancesData.errors[platform];
+            renderTopUserBalances();
+            return;
           }
           const users = response.users
             .sort((first, second) => second.balance - first.balance)
@@ -3143,6 +3192,12 @@
           };
           renderTopUserBalances();
         } catch (error) {
+          if (platformOutageConfig[platform]) {
+            topUserBalancesData[platform] = [];
+            delete topUserBalancesData.errors[platform];
+            renderTopUserBalances();
+            return;
+          }
           console.error(
             `[Ganamos balance extension] No se pudo completar el ranking de ${platform}.`,
             error
@@ -4604,6 +4659,72 @@
     }
   }
 
+  function setAgentBalanceUnavailable(host, platform) {
+    setAgentBalanceError(host, platform);
+    clearAgentBalanceErrorToast(platform);
+    const label = host.shadowRoot?.querySelector(
+      `.agent-balance-label[data-platform="${platform}"]`
+    );
+    const amount = host.shadowRoot?.querySelector(
+      `.agent-balance-amount[data-platform="${platform}"]`
+    );
+    if (!label || !amount) return;
+    const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+    label.title = `${platformName}: plataforma marcada como caída`;
+    amount.title = label.title;
+    amount.textContent = "No disponible";
+    amount.classList.remove("agent-balance-error");
+  }
+
+  function applyPlatformOutageConfig(config, settingsHost = null) {
+    const previous = platformOutageConfig;
+    platformOutageConfig = validatePlatformOutageConfig(config);
+    if (settingsHost) renderPlatformOutageConfig(settingsHost);
+    const changedPlatforms = ["ganamos", "multipanel"]
+      .filter((platform) => previous[platform] !== platformOutageConfig[platform]);
+    if (!changedPlatforms.length) return;
+
+    const balanceHost = document.getElementById(HOST_ID);
+    const agentBalanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
+    for (const platform of changedPlatforms) {
+      if (platformOutageConfig[platform]) {
+        dismissPlatformErrorToasts(platform);
+        if (balanceHost?.dataset.accounts && balanceHost.shadowRoot) {
+          balanceHost.balanceStates ||= {};
+          balanceHost.balanceStates[platform] = { unavailable: true };
+          if (balanceHost.sportBetsStates) {
+            balanceHost.sportBetsStates[platform] = { loading: false };
+            renderSportBetsCount(balanceHost);
+          }
+          dismissToast(`balance:${balanceHost.dataset.accounts}:${platform}`);
+        }
+        if (agentBalanceHost) setAgentBalanceUnavailable(agentBalanceHost, platform);
+      }
+    }
+
+    if (balanceHost?.dataset.accounts && balanceHost.shadowRoot) {
+      renderBalanceRows(balanceHost, [
+        ["ganamos", balanceHost.dataset.username],
+        ["multipanel", balanceHost.dataset.multipanelUsername]
+      ]);
+    }
+    if (pendingWithdrawalsLoaded) renderPendingWithdrawals();
+    if (topUserBalancesPanel) renderTopUserBalances();
+
+    const restoredPlatforms = changedPlatforms.filter((platform) =>
+      !platformOutageConfig[platform]);
+    if (!restoredPlatforms.length) return;
+    if (balanceHost?.dataset.accounts) void refreshBalance(balanceHost);
+    if (pendingWithdrawalsLoaded) void refreshPendingWithdrawalBalances();
+    if (agentBalanceHost) {
+      for (const platform of restoredPlatforms) {
+        if (platform === "ganamos") void refreshAgentBalance(agentBalanceHost, { force: true });
+        else void refreshMultiPanelAgentBalance(agentBalanceHost, { force: true });
+      }
+    }
+    if (topUserBalancesPanel) void refreshTopUserBalances();
+  }
+
   async function togglePlatformOutage(host, platform, button) {
     const buttons = [...(host.shadowRoot?.querySelectorAll(".platform-outage-toggle") || [])];
     buttons.forEach((control) => { control.disabled = true; });
@@ -4611,8 +4732,7 @@
       const current = await readPlatformOutageConfig();
       const next = { ...current, [platform]: !current[platform] };
       await stateStorage.set({ [PLATFORM_OUTAGE_CONFIG_KEY]: next });
-      platformOutageConfig = next;
-      renderPlatformOutageConfig(host);
+      applyPlatformOutageConfig(next, host);
     } catch (error) {
       console.error("[Ganamos balance extension] No se pudo guardar la configuración de plataformas caídas.", error);
       showToast(
@@ -4761,7 +4881,7 @@
       showToast(host, "Configuración", error.message || "No se pudo cargar la configuración.", "error");
       return;
     }
-    platformOutageConfig = savedOutageConfig;
+    applyPlatformOutageConfig(savedOutageConfig);
 
     const root = host.shadowRoot?.querySelector(".active-bonus-dialog-root");
     if (!root) return;
@@ -5499,8 +5619,7 @@
     if (remoteCreateDestinationsLoaded) updateActiveBonusVisibility();
     void readPlatformOutageConfig()
       .then((config) => {
-        platformOutageConfig = config;
-        renderPlatformOutageConfig(host);
+        applyPlatformOutageConfig(config, host);
       })
       .catch((error) => console.error(
         "[Ganamos balance extension] No se pudo cargar la configuración de plataformas caídas.",
@@ -5579,6 +5698,9 @@
     const errors = card?.querySelector(".agent-balance-error-view");
     if (!card || !errors) return;
 
+    for (const platform of ["ganamos", "multipanel"]) {
+      if (platformOutageConfig[platform]) delete agentBalanceErrors[platform];
+    }
     const entries = Object.entries(agentBalanceErrors);
     const hasErrors = entries.length > 0;
     card.classList.toggle("has-errors", hasErrors);
@@ -5632,6 +5754,10 @@
   }
 
   async function renderRemoteAgentBalances(host, platform, label, amount, destinations) {
+    if (platformOutageConfig[platform]) {
+      setAgentBalanceUnavailable(host, platform);
+      return;
+    }
     const results = await Promise.all(destinations.map(async (destination) => {
       try {
         const response = await chrome.runtime.sendMessage({
@@ -5647,6 +5773,10 @@
       }
     }));
 
+    if (platformOutageConfig[platform]) {
+      setAgentBalanceUnavailable(host, platform);
+      return;
+    }
     const readings = results.map(({ balance, error }) =>
       balance === null ? "Error" : `$${formatCurrency(balance)}`);
     const names = results.map(({ destination }) => destination.name);
@@ -8482,6 +8612,10 @@
   }
 
   async function refreshAgentBalance(host = createAgentBalancePanel(), { force = false } = {}) {
+    if (platformOutageConfig.ganamos) {
+      setAgentBalanceUnavailable(host, "ganamos");
+      return;
+    }
     if (agentBalanceLoading) return;
     const label = host.shadowRoot?.querySelector('.agent-balance-label[data-platform="ganamos"]');
     const amount = host.shadowRoot?.querySelector('.agent-balance-amount[data-platform="ganamos"]');
@@ -8507,12 +8641,20 @@
         ...(force ? { data: { force: true } } : {})
       });
       if (!response?.ok) throw new Error(response?.error || "No se pudo consultar el balance del agente.");
+      if (platformOutageConfig.ganamos) {
+        setAgentBalanceUnavailable(host, "ganamos");
+        return;
+      }
       setAgentBalanceError(host, "ganamos");
       clearAgentBalanceErrorToast("ganamos");
       label.title = `Ganamos: $${formatCurrency(Number(response.balance))}`;
       amount.title = label.title;
       amount.textContent = `$${formatCurrency(Number(response.balance))}`;
     } catch (error) {
+      if (platformOutageConfig.ganamos) {
+        setAgentBalanceUnavailable(host, "ganamos");
+        return;
+      }
       label.title = `Ganamos: ${error.message || "error al consultar"}`;
       amount.classList.add("agent-balance-error");
       amount.title = label.title;
@@ -8527,6 +8669,10 @@
   }
 
   async function refreshMultiPanelAgentBalance(host = createAgentBalancePanel(), { force = false } = {}) {
+    if (platformOutageConfig.multipanel) {
+      setAgentBalanceUnavailable(host, "multipanel");
+      return;
+    }
     if (multiPanelAgentBalanceLoading) return;
     const label = host.shadowRoot?.querySelector('.agent-balance-label[data-platform="multipanel"]');
     const amount = host.shadowRoot?.querySelector('.agent-balance-amount[data-platform="multipanel"]');
@@ -8552,12 +8698,20 @@
         ...(force ? { data: { force: true } } : {})
       });
       if (!response?.ok) throw new Error(response?.error || "No se pudo consultar el balance del agente MultiPanel.");
+      if (platformOutageConfig.multipanel) {
+        setAgentBalanceUnavailable(host, "multipanel");
+        return;
+      }
       setAgentBalanceError(host, "multipanel");
       clearAgentBalanceErrorToast("multipanel");
       label.title = `MultiPanel: $${formatCurrency(Number(response.balance))}`;
       amount.title = label.title;
       amount.textContent = `$${formatCurrency(Number(response.balance))}`;
     } catch (error) {
+      if (platformOutageConfig.multipanel) {
+        setAgentBalanceUnavailable(host, "multipanel");
+        return;
+      }
       label.title = `MultiPanel: ${error.message || "error al consultar"}`;
       amount.classList.add("agent-balance-error");
       amount.title = label.title;
@@ -8753,7 +8907,10 @@
     const errors = results.filter((result) => result.error)
       .map((result) => `${result.profile}: ${result.error}`);
     if (errors.length) {
-      throw new Error(`No se pudo verificar si existe la cuenta complementaria. ${errors.join(" ")}`);
+      const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+      throw new Error(
+        `No se pudo verificar si existe la cuenta complementaria en ${platformName}. ${errors.join(" ")}`
+      );
     }
     throw new Error(`No se encontró ${base}${platformSuffixes[platform]} en ${platform === "ganamos" ? "Ganamos" : "MultiPanel"}.`);
   }
@@ -9221,11 +9378,19 @@
       ["ganamos", host.dataset.username],
       ["multipanel", host.dataset.multipanelUsername]
     ];
-    const accountsToFetch = accounts.filter(([, username]) => username);
-    if (!host.shadowRoot || !accountsToFetch.length) return;
+    const accountsToFetch = accounts.filter(([platform, username]) =>
+      username && !platformOutageConfig[platform]);
+    if (!host.shadowRoot || !accounts.some(([, username]) => username)) return;
 
     const requestAccountsKey = host.dataset.accounts;
     host.balanceStates ||= {};
+    for (const [platform, username] of accounts) {
+      if (!username) continue;
+      if (platformOutageConfig[platform]) {
+        host.balanceStates[platform] = { unavailable: true };
+        dismissToast(`balance:${requestAccountsKey}:${platform}`);
+      }
+    }
     for (const [platform] of accountsToFetch) {
       host.balanceStates[platform] = { loading: true };
     }
@@ -9241,13 +9406,30 @@
         });
         if (!response?.ok) throw new Error(response?.error || "consulta fallida");
         if (host.dataset.accounts !== requestAccountsKey) return;
+        if (platformOutageConfig[platform]) {
+          host.balanceStates[platform] = { unavailable: true };
+          dismissToast(`balance:${requestAccountsKey}:${platform}`);
+          return;
+        }
         host.balanceStates[platform] = { balance: response.balance };
         dismissToast(`balance:${requestAccountsKey}:${platform}`);
       } catch (error) {
         if (host.dataset.accounts !== requestAccountsKey) return;
+        if (platformOutageConfig[platform]) {
+          host.balanceStates[platform] = { unavailable: true };
+          dismissToast(`balance:${requestAccountsKey}:${platform}`);
+          return;
+        }
         const message = error.message || "consulta fallida";
         host.balanceStates[platform] = { error: message };
-        showToast(host, username, message, "error", `balance:${requestAccountsKey}:${platform}`);
+        showToast(
+          host,
+          username,
+          message,
+          "error",
+          `balance:${requestAccountsKey}:${platform}`,
+          platform
+        );
       }
       if (document.getElementById(HOST_ID) === host && host.dataset.accounts === requestAccountsKey) {
         renderBalanceRows(host, accounts);
@@ -9296,6 +9478,10 @@
     await Promise.all(accountsToFetch.map(async ([platform, username]) => {
       const toastKey = `sport-bets:${requestAccountsKey}:${platform}`;
       const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+      if (platformOutageConfig[platform]) {
+        host.sportBetsStates[platform] = { loading: false };
+        return;
+      }
       try {
         const response = await chrome.runtime.sendMessage({
           type: "SPORT_BETS_REQUEST",
@@ -9305,6 +9491,10 @@
           typeof response.hasBets !== "boolean") {
           throw new Error(response?.error || "La respuesta de apuestas deportivas no es válida.");
         }
+        if (platformOutageConfig[platform]) {
+          host.sportBetsStates[platform] = { loading: false };
+          return;
+        }
         if (!isCurrentRequest()) return;
         host.sportBetsStates[platform] = {
           count: response.count,
@@ -9313,6 +9503,10 @@
         dismissToast(toastKey);
       } catch (error) {
         if (!isCurrentRequest()) return;
+        if (platformOutageConfig[platform]) {
+          host.sportBetsStates[platform] = { loading: false };
+          return;
+        }
         host.sportBetsStates[platform] = {
           ...host.sportBetsStates[platform],
           error: error.message || `No se pudieron consultar las apuestas de ${platformName}.`,
@@ -9327,7 +9521,8 @@
           username,
           `${platformName}: ${host.sportBetsStates[platform].error}`,
           "error",
-          toastKey
+          toastKey,
+          platform
         );
       }
     }));
@@ -9395,7 +9590,8 @@
       label.append(copyButton);
 
       let balanceText;
-      if (state?.loading) balanceText = "consultando...";
+      if (platformOutageConfig[platform] || state?.unavailable) balanceText = "no disponible";
+      else if (state?.loading) balanceText = "consultando...";
       else if (state?.error) balanceText = state.error;
       else if (state?.balance != null) {
         const balance = parseBalance(state.balance);
@@ -9587,7 +9783,9 @@
             host,
             fromUsername,
             error.message || "No se pudo consultar el saldo de origen.",
-            "error"
+            "error",
+            `exchange-origin-balance:${openedAccountsKey}:${fromPlatform}`,
+            fromPlatform
           );
         } finally {
           button.disabled = false;
@@ -9658,7 +9856,14 @@
           throw new Error(`El monto supera el saldo disponible de $${formatBalance(availableBalance)}.`);
         }
       } catch (error) {
-        showToast(host, fromUsername, error.message || "No se pudo validar el saldo de origen.", "error");
+        showToast(
+          host,
+          fromUsername,
+          error.message || "No se pudo validar el saldo de origen.",
+          "error",
+          `exchange-origin-balance:${openedAccountsKey}:${fromPlatform}`,
+          error.message?.includes("chat cambió") ? null : fromPlatform
+        );
         confirm.disabled = false;
         return;
       }
@@ -9699,7 +9904,7 @@
             : "El retiro se confirmó, pero falló el depósito. Verificá ambos saldos.");
           showToast(host, fromUsername, historyError
             ? `${message} Además, no se pudo guardar el intercambio en el historial.`
-            : message, "error", toastKey);
+            : message, "error", toastKey, toPlatform);
           void refreshBalance(host);
           void refreshAgentBalance(undefined, { force: true });
           void refreshMultiPanelAgentBalance(undefined, { force: true });
@@ -9719,7 +9924,14 @@
         void refreshAgentBalance(undefined, { force: true });
         void refreshMultiPanelAgentBalance(undefined, { force: true });
       } catch (error) {
-        showToast(host, fromUsername, error.message || "No se pudo completar el intercambio.", "error", toastKey);
+        showToast(
+          host,
+          fromUsername,
+          error.message || "No se pudo completar el intercambio.",
+          "error",
+          toastKey,
+          fromPlatform
+        );
       } finally {
         confirm.disabled = false;
       }
@@ -9732,23 +9944,46 @@
     void (async () => {
       try {
         const results = await Promise.all(["ganamos", "multipanel"].map(async (platform) => {
-          const response = await chrome.runtime.sendMessage({
-            type: "BALANCE_REQUEST",
-            data: { nombre: usernames[platform], platform, force: true }
-          });
-          if (!response?.ok) throw new Error(response?.error || `No se pudo consultar el saldo de ${platformName(platform)}.`);
-          const balance = parseBalance(response.balance);
-          if (balance === null) throw new Error(`El saldo de ${platformName(platform)} no es válido.`);
-          host.balanceStates ||= {};
-          host.balanceStates[platform] = { balance };
-          return { platform, balance };
-        }).map((request) => request.catch((error) => ({ error }))));
+          if (platformOutageConfig[platform]) {
+            return { platform, error: new Error(`${platformName(platform)} está marcada como caída.`) };
+          }
+          try {
+            const response = await chrome.runtime.sendMessage({
+              type: "BALANCE_REQUEST",
+              data: { nombre: usernames[platform], platform, force: true }
+            });
+            if (!response?.ok) {
+              throw new Error(response?.error || `No se pudo consultar el saldo de ${platformName(platform)}.`);
+            }
+            const balance = parseBalance(response.balance);
+            if (balance === null) throw new Error(`El saldo de ${platformName(platform)} no es válido.`);
+            if (platformOutageConfig[platform]) {
+              return { platform, error: new Error(`${platformName(platform)} está marcada como caída.`) };
+            }
+            host.balanceStates ||= {};
+            host.balanceStates[platform] = { balance };
+            return { platform, balance };
+          } catch (error) {
+            return { platform, error };
+          }
+        }));
         if (host.dataset.accounts !== openedAccountsKey || !root.contains(modal) ||
           sourceWasManuallyChanged) return;
-        const validBalances = results.filter((result) => !result.error);
+        const validBalances = results.filter((result) =>
+          !result.error && !platformOutageConfig[result.platform]);
+        const failures = results.filter((result) =>
+          result.error || platformOutageConfig[result.platform]);
         if (!validBalances.length) {
-          const failure = results.find((result) => result.error);
-          showToast(host, usernames.ganamos, failure.error.message || "No se pudieron consultar los saldos para elegir el origen.", "error");
+          failures.forEach(({ platform, error }) => {
+            showToast(
+              host,
+              usernames[platform],
+              `${platformName(platform)}: ${error?.message || "No se pudo consultar el saldo."}`,
+              "error",
+              `exchange-balance:${openedAccountsKey}:${platform}`,
+              platform
+            );
+          });
           return;
         }
         validBalances.sort((first, second) => second.balance - first.balance);
@@ -9757,14 +9992,25 @@
         platformSelects.to.value = bestSource === "ganamos" ? "multipanel" : "ganamos";
         platformSelects.from.dataset.platform = platformSelects.from.value;
         platformSelects.to.dataset.platform = platformSelects.to.value;
-        if (results.some((result) => result.error)) {
-          const failure = results.find((result) => result.error);
-          showToast(host, usernames.ganamos, `No se pudo comparar uno de los saldos; se eligió ${platformName(bestSource)} con el saldo consultado. ${failure.error.message}`, "error");
-        }
+        failures.forEach(({ platform, error }) => {
+          showToast(
+            host,
+            usernames[platform],
+            `No se pudo comparar el saldo de ${platformName(platform)}; se eligió ${platformName(bestSource)} con el saldo consultado. ${error?.message || "Saldo no disponible."}`,
+            "error",
+            `exchange-balance:${openedAccountsKey}:${platform}`,
+            platform
+          );
+        });
       } catch (error) {
         console.error("[Ganamos balance extension] No se pudieron comparar los saldos para el intercambio.", error);
         if (host.dataset.accounts === openedAccountsKey && root.contains(modal)) {
-          showToast(host, usernames.ganamos, error.message || "No se pudieron consultar los saldos para elegir el origen.", "error");
+          showToast(
+            host,
+            usernames.ganamos,
+            error.message || "No se pudieron consultar los saldos para elegir el origen.",
+            "error"
+          );
         }
       }
     })();
@@ -10197,6 +10443,13 @@
       const requests = [...platformButtons].filter(([platform, button]) =>
         !button.disabled && getPlatformUsername(platform));
       await Promise.all(requests.map(async ([platform, button]) => {
+        const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+        if (platformOutageConfig[platform]) {
+          button.textContent = `${platformName} (no disponible)`;
+          button.title = "Plataforma marcada como caída.";
+          button.setAttribute("aria-label", button.title);
+          return;
+        }
         try {
           const response = await chrome.runtime.sendMessage({
             type: "BALANCE_REQUEST",
@@ -10212,12 +10465,23 @@
           const balance = parseBalance(response.balance);
           if (balance === null) throw new Error(`El saldo de ${platform} no es válido.`);
           if (host.dataset.accounts !== openedAccountsKey || !root.contains(modal)) return;
-          button.textContent = `${platform === "ganamos" ? "Ganamos" : "MultiPanel"} ($${formatBalance(balance)})`;
+          if (platformOutageConfig[platform]) {
+            button.textContent = `${platformName} (no disponible)`;
+            button.title = "Plataforma marcada como caída.";
+            button.setAttribute("aria-label", button.title);
+            return;
+          }
+          button.textContent = `${platformName} ($${formatBalance(balance)})`;
           button.title = `Saldo disponible: $${formatBalance(balance)}`;
-          button.setAttribute("aria-label", `${button.title}, ${platform === "ganamos" ? "Ganamos" : "MultiPanel"}`);
+          button.setAttribute("aria-label", `${button.title}, ${platformName}`);
         } catch (error) {
           if (host.dataset.accounts !== openedAccountsKey || !root.contains(modal)) return;
-          const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+          if (platformOutageConfig[platform]) {
+            button.textContent = `${platformName} (no disponible)`;
+            button.title = "Plataforma marcada como caída.";
+            button.setAttribute("aria-label", button.title);
+            return;
+          }
           button.textContent = `${platformName} (sin saldo)`;
           button.title = error.message || `No se pudo consultar el saldo de ${platformName}.`;
           button.setAttribute("aria-label", `${platformName}: no se pudo consultar el saldo`);
@@ -10230,7 +10494,8 @@
             getPlatformUsername(platform),
             `${platformName}: ${button.title}`,
             "error",
-            `withdrawal-selector-balance:${openedAccountsKey}:${platform}`
+            `withdrawal-selector-balance:${openedAccountsKey}:${platform}`,
+            platform
           );
         }
       }));
@@ -10290,9 +10555,12 @@
           if (currentAmount === null || currentAmount <= 0 || recoveryBonus <= 0) return;
 
           let availableBalance;
+          let platformBalanceValidationFailed = false;
           try {
             availableBalance = await loadWithdrawalBalance(balancePlatform);
           } catch (error) {
+            platformBalanceValidationFailed =
+              !error.message?.includes("El chat o la plataforma cambió");
             throw new Error(
               `Se cargaron la carga y el bono, pero no se ajustó el monto porque no se pudo validar el saldo: ${error.message || "error desconocido"}`
             );
@@ -10314,7 +10582,9 @@
             host,
             balanceUsername,
             error.message || "No se pudieron cargar los datos del último depósito.",
-            "error"
+            "error",
+            `last-deposit:${openedAccountsKey}:${balancePlatform}`,
+            platformBalanceValidationFailed ? balancePlatform : null
           );
         } finally {
           loadLastDepositButton.disabled = false;
@@ -10338,7 +10608,16 @@
           try {
             await loadWithdrawalBalance(balancePlatform, true, roundingUnit);
           } catch (exception) {
-            showToast(host, balanceUsername, exception.message || "No se pudo consultar el saldo.", "error");
+            showToast(
+              host,
+              balanceUsername,
+              exception.message || "No se pudo consultar el saldo.",
+              "error",
+              `withdrawal-balance:${openedAccountsKey}:${balancePlatform}`,
+              exception.message?.includes("chat o la plataforma cambió")
+                ? null
+                : balancePlatform
+            );
           } finally {
             button.disabled = false;
           }
@@ -10417,7 +10696,16 @@
             return;
           }
         } catch (exception) {
-          showToast(host, username, exception.message || "No se pudo validar el saldo del retiro.", "error");
+          showToast(
+            host,
+            username,
+            exception.message || "No se pudo validar el saldo del retiro.",
+            "error",
+            `withdrawal-balance:${openedAccountsKey}:${selectedPlatform}`,
+            exception.message?.includes("chat o la plataforma cambió")
+              ? null
+              : selectedPlatform
+          );
           return;
         } finally {
           confirm.disabled = false;
@@ -10529,7 +10817,9 @@
               : " Tampoco se pudo guardar el movimiento localmente.";
             showToast(host, username,
               `La plataforma respondió, pero no se pudo confirmar el depósito de ${amountSummary} (incluye $${bonusSummary} de bono). Quedó pendiente de verificación; revisá el saldo o historial antes de volver a cargar.${observed}${historyNotice}`,
-              "error");
+              "error",
+              username,
+              selectedPlatform);
           } else {
             showToast(host, username,
               operation === "deposit"
@@ -10569,7 +10859,14 @@
             }, 10_000);
             return;
           }
-          showToast(host, username, exception.message || "No se pudo completar la operación.", "error");
+          showToast(
+            host,
+            username,
+            exception.message || "No se pudo completar la operación.",
+            "error",
+            username,
+            selectedPlatform
+          );
         } finally {
           confirm.disabled = false;
         }
@@ -10866,7 +11163,14 @@
           return;
         }
       } catch (error) {
-        showToast(host, username, error.message || "No se pudo crear el usuario.", "error", toastKey);
+        showToast(
+          host,
+          username,
+          error.message || "No se pudo crear el usuario.",
+          "error",
+          toastKey,
+          selectedPlatform
+        );
       } finally {
         create.disabled = false;
       }
@@ -11056,7 +11360,14 @@
             : "Contraseña restaurada correctamente.",
           "success");
       } catch (error) {
-        showToast(host, username, error.message || "No se pudo restaurar la contraseña.", "error");
+        showToast(
+          host,
+          username,
+          error.message || "No se pudo restaurar la contraseña.",
+          "error",
+          username,
+          selectedPlatform
+        );
       } finally {
         confirm.disabled = false;
       }
@@ -11178,16 +11489,24 @@
       for (const [platform, message] of Object.entries(result?.errors || {})) {
         if (!["ganamos", "multipanel"].includes(platform) || !message) continue;
         console.error(`[Ganamos balance extension] No se pudieron buscar usuarios en ${name} (${platform}).`, message);
+        const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+        const error = document.createElement("div");
+        error.className = "contact-user-search-error";
+        if (platformOutageConfig[platform]) {
+          error.textContent = `${name}: ${platformName} no disponible.`;
+          error.title = "Plataforma marcada como caída.";
+          resultsContainer.append(error);
+          continue;
+        }
         showToast(
           host,
           name,
-          `${platform === "ganamos" ? "Ganamos" : "MultiPanel"}: ${message}`,
+          `${platformName}: ${message}`,
           "error",
-          `user-search:${name}:${digits}:${platform}`
+          `user-search:${name}:${digits}:${platform}`,
+          platform
         );
-        const error = document.createElement("div");
-        error.className = "contact-user-search-error";
-        error.textContent = `${name}: error al consultar ${platform === "ganamos" ? "Ganamos" : "MultiPanel"}.`;
+        error.textContent = `${name}: error al consultar ${platformName}.`;
         error.title = String(message);
         resultsContainer.append(error);
       }
