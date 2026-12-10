@@ -851,6 +851,11 @@
     )) {
       card.style.setProperty("display", "none", "important");
     }
+    for (const actionGroup of document.querySelectorAll(
+      '[data-testid="intro-panel-empty-state-action-tile-group"]'
+    )) {
+      actionGroup.style.setProperty("display", "none", "important");
+    }
   }
 
   function shrinkReadChatsIllustration() {
@@ -861,45 +866,6 @@
       svg.style.setProperty("width", "114px", "important");
       svg.style.setProperty("height", "76px", "important");
     }
-  }
-
-  function ensureCompactIntroActionStyles() {
-    if (document.getElementById("bridgewpp-compact-intro-actions")) return;
-    const style = document.createElement("style");
-    style.id = "bridgewpp-compact-intro-actions";
-    style.textContent = `
-      [data-testid="intro-panel-empty-state-action-tile-group"] {
-        display: grid !important;
-        grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
-        gap: 6px !important;
-        width: 100% !important;
-        max-width: 360px !important;
-        box-sizing: border-box !important;
-        padding: 6px !important;
-      }
-      [data-testid="intro-panel-empty-state-action-tile-group"] > div {
-        grid-column: span 2 !important;
-        width: 100% !important;
-        min-width: 0 !important;
-      }
-      [data-testid="intro-panel-empty-state-action-tile-group"] > div:nth-child(4) {
-        grid-column: 2 / span 2 !important;
-      }
-      [data-testid="intro-panel-empty-state-action-tile-group"] > div:nth-child(5) {
-        grid-column: 4 / span 2 !important;
-      }
-      [data-testid="intro-panel-empty-state-action-tile-group"] button {
-        width: 100% !important;
-        min-width: 0 !important;
-        min-height: 64px !important;
-        height: 64px !important;
-      }
-      [data-testid="intro-panel-empty-state-action-tile-group"] button > div {
-        min-height: 64px !important;
-        height: 64px !important;
-      }
-    `;
-    (document.head || document.documentElement).append(style);
   }
 
   function isRenderedVisible(element) {
@@ -12244,7 +12210,6 @@
       scheduled = false;
       hideTargetIntroPanel();
       shrinkReadChatsIllustration();
-      ensureCompactIntroActionStyles();
       hideChatFilters();
       trackChatClose();
       trackArchivedViewExit();
@@ -12361,7 +12326,6 @@
   }, AGENT_BALANCE_AUTO_REFRESH_INTERVAL_MS);
   hideTargetIntroPanel();
   shrinkReadChatsIllustration();
-  ensureCompactIntroActionStyles();
   hideChatFilters();
   updateContact();
 })();

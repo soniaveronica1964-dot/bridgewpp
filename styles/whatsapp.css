@@ -8,6 +8,10 @@
   display: none !important;
 }
 
+[data-testid="intro-panel-empty-state-action-tile-group"] {
+  display: none !important;
+}
+
 :host {
   position: fixed;
   z-index: 2147483647;
