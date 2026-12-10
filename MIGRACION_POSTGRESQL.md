@@ -1105,7 +1105,7 @@ resultado confirmado: requiere estado `uncertain` y conciliación explícita.
 
 La UI envía lotes cuyo objetivo es 48 KiB, midiendo bytes UTF-8 reales y
 manteniendo como máximo 500 entradas. Un valor individual mayor se envía solo,
-sin truncarlo; la API impone un máximo de 24 MiB más la envoltura JSON, acorde
+sin truncarlo; la API impone un máximo de 64 MiB más la envoltura JSON, acorde
 con el límite del payload cifrado. El tamaño se comprueba tanto antes de
 descifrar como antes de aceptar cada solicitud. Las importaciones grandes
 pueden tardar y se pueden reintentar con el mismo `exportId`, porque recibir

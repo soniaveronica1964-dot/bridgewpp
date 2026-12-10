@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 
 const PAYLOAD_FORMAT = "bridgewpp-profile-payload";
 const FORMAT_VERSION = 1;
-const MAX_PAYLOAD_BYTES = 24 * 1024 * 1024;
+const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
 const MAX_KEYS = 100_000;
 
 function canonicalJson(value, depth = 0) {

@@ -19,8 +19,8 @@ const BACKUP_FORMAT = "bridgewpp-profile-archive";
 const BACKUP_PAYLOAD_FORMAT = "bridgewpp-profile-payload";
 const BACKUP_FORMAT_VERSION = 1;
 const BACKUP_KDF_ITERATIONS = 600_000;
-const BACKUP_MAX_BYTES = 32 * 1024 * 1024;
-const BACKUP_MAX_PAYLOAD_BYTES = 24 * 1024 * 1024;
+const BACKUP_MAX_BYTES = 96 * 1024 * 1024;
+const BACKUP_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
 const BACKUP_SALT_BYTES = 16;
 const BACKUP_IV_BYTES = 12;
 const BACKUP_MIN_PASSPHRASE_LENGTH = 16;
@@ -117,7 +117,8 @@ async function createEncryptedProfileBackup(passphrase) {
   const canonicalPayload = `{"entries":${entryJson},"format":${JSON.stringify(BACKUP_PAYLOAD_FORMAT)},"formatVersion":${BACKUP_FORMAT_VERSION}}`;
   const canonicalPayloadBytes = encoder.encode(canonicalPayload);
   if (canonicalPayloadBytes.byteLength > BACKUP_MAX_PAYLOAD_BYTES) {
-    throw new Error("El respaldo supera el tamaño máximo de 24 MiB. No se generó un archivo parcial.");
+    const sizeMiB = (canonicalPayloadBytes.byteLength / (1024 * 1024)).toFixed(2);
+    throw new Error(`El respaldo ocupa ${sizeMiB} MiB y supera el máximo de 64 MiB. No se generó un archivo parcial.`);
   }
 
   const valueHashes = [];
@@ -151,7 +152,8 @@ async function createEncryptedProfileBackup(passphrase) {
   };
   const plaintext = encoder.encode(canonicalJson(payload));
   if (plaintext.byteLength > BACKUP_MAX_PAYLOAD_BYTES) {
-    throw new Error("El respaldo supera el tamaño máximo de 24 MiB. No se generó un archivo parcial.");
+    const sizeMiB = (plaintext.byteLength / (1024 * 1024)).toFixed(2);
+    throw new Error(`El respaldo ocupa ${sizeMiB} MiB y supera el máximo de 64 MiB. No se generó un archivo parcial.`);
   }
 
   const salt = crypto.getRandomValues(new Uint8Array(BACKUP_SALT_BYTES));
@@ -199,7 +201,7 @@ async function createEncryptedProfileBackup(passphrase) {
   });
   const archiveBytes = encoder.encode(archive);
   if (archiveBytes.byteLength > BACKUP_MAX_BYTES) {
-    throw new Error("El archivo cifrado supera el límite de 32 MiB. No se generó un archivo parcial.");
+    throw new Error("El archivo cifrado supera el límite de 96 MiB. No se generó un archivo parcial.");
   }
 
   return {
@@ -229,7 +231,7 @@ function decodeArchiveBase64(value, expectedBytes, field) {
 
 async function decryptAndValidateProfileArchive(file, passphrase) {
   if (!file || file.size === 0 || file.size > BACKUP_MAX_BYTES) {
-    throw new Error("Seleccioná un archivo de respaldo no vacío de hasta 32 MiB.");
+    throw new Error("Seleccioná un archivo de respaldo no vacío de hasta 96 MiB.");
   }
   let archive;
   try {
@@ -289,7 +291,7 @@ async function decryptAndValidateProfileArchive(file, passphrase) {
     throw new Error("No se pudo autenticar el respaldo. Verificá la frase de contraseña y que el archivo no esté dañado.");
   }
   if (plaintext.byteLength > BACKUP_MAX_PAYLOAD_BYTES) {
-    throw new Error("El contenido descifrado supera el máximo de 24 MiB.");
+    throw new Error("El contenido descifrado supera el máximo de 64 MiB.");
   }
 
   let payload;

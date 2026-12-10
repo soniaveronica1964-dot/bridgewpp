@@ -227,8 +227,8 @@ usa para formar HTML, SQL, rutas de archivo o comandos.
    la object URL luego de la descarga.
 
 El código no debe guardar una copia temporal sin cifrar en disco/IndexedDB, ni
-mandar el payload a la API para exportarlo. La implementación inicial permite
-hasta 100 000 claves, 24 MiB de payload UTF-8 antes de cifrar y 32 MiB para el
+mandar el payload a la API para exportarlo. La implementación permite
+hasta 100 000 claves, 64 MiB de payload UTF-8 antes de cifrar y 96 MiB para el
 archivo `.json` final. Si el navegador no puede procesar el tamaño, debe fallar
 explícitamente sin truncar. Estos límites se muestran en la interfaz y se
 prueban con un perfil al máximo permitido por Chrome. No inventar un respaldo
