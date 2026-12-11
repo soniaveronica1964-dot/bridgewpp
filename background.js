@@ -1,3 +1,5 @@
+importScripts("caja-sync.js");
+
 const GANAMOS_API_ORIGIN = "https://agents.ganamos.net";
 const MULTIPANEL_API_ORIGIN = "https://wallet.casinoenvivo.club";
 const MULTIPANEL_WEB_ORIGIN = "https://bo.casinoenvivo.club";
@@ -2522,6 +2524,22 @@ chrome.debugger.onDetach.addListener((source) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "CAJA_SYNC_AGENT_BALANCE" ||
+    message?.type === "CAJA_SYNC_BONUS") {
+    if (!isWhatsAppSender(sender)) {
+      sendResponse({ ok: false, error: "Solicitud de sincronización con Caja no válida." });
+      return;
+    }
+    const operation = message.type === "CAJA_SYNC_AGENT_BALANCE"
+      ? bridgeCajaSync.syncAgentBalance(message.data || {})
+      : bridgeCajaSync.syncBonus(message.data || {});
+    operation.then(sendResponse).catch((error) => sendResponse({
+      ok: false,
+      error: error.message || "No se pudo sincronizar con Caja."
+    }));
+    return true;
+  }
+
   if (message?.type === "DATA_PROFILE_SELECTOR_GET") {
     if (sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
       sender.url !== chrome.runtime.getURL("options.html")) {

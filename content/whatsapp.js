@@ -45,6 +45,8 @@
   const AGENT_MOVEMENT_PREFIX = "agentMovement:";
   const AGENT_BALANCE_VIEWS = ["minimized", "balance", "daily", "weekly", "monthly", "total"];
   const AGENT_MOVEMENT_VIEWS = ["daily", "weekly", "monthly", "total"];
+  const cajaAgentSyncErrors = new Set();
+  const cajaRemoteSyncWarnings = new Set();
   const ACTIVE_BONUS_TYPES = ["none", "simple", "double", "specific", "special", "mysterious"];
   const MYSTERIOUS_BONUS_WEIGHTS = [
     [15, 2],
@@ -4940,6 +4942,21 @@
     host.style.display = zoomViewOpen || hasConfiguredRemoteDestinations() ? "none" : "";
   }
 
+  function updateCajaSyncStatusIndicators(host, settings = {}) {
+    const indicators = host.shadowRoot?.querySelectorAll("[data-caja-sync-feature]");
+    if (!indicators) return;
+    for (const indicator of indicators) {
+      const feature = indicator.dataset.cajaSyncFeature;
+      const enabled = feature === "bonuses"
+        ? settings.syncBonuses === true
+        : settings.syncChips === true;
+      const featureName = feature === "bonuses" ? "bonos" : "fichas";
+      indicator.dataset.enabled = String(enabled);
+      indicator.title = `Sincronización automática de ${featureName}: ${enabled ? "activa" : "inactiva"}`;
+      indicator.setAttribute("aria-label", indicator.title);
+    }
+  }
+
   function setAgentBalancePanelWidth(host, minimized, hasErrors) {
     host.style.width = minimized && !hasErrors
       ? "28px"
@@ -5071,14 +5088,17 @@
     const root = host.shadowRoot?.querySelector(".active-bonus-dialog-root");
     if (!root) return;
     root.replaceChildren();
+    const closeDialog = () => {
+      root.replaceChildren();
+    };
 
     const modal = document.createElement("div");
     modal.className = "modal";
     registerModalEscapeHandler(modal, () => {
-      root.replaceChildren();
+      closeDialog();
     });
     modal.addEventListener("click", (event) => {
-      if (event.target === modal) root.replaceChildren();
+      if (event.target === modal) closeDialog();
     });
 
     const dialog = document.createElement("form");
@@ -5332,7 +5352,7 @@
     cancel.type = "button";
     cancel.className = "secondary";
     cancel.textContent = "Cancelar";
-    cancel.addEventListener("click", () => root.replaceChildren());
+    cancel.addEventListener("click", closeDialog);
     const createBonusSettingToggle = (text, checked) => {
       const label = document.createElement("label");
       label.className = "active-bonus-setting-toggle";
@@ -5630,7 +5650,7 @@
       try {
         await stateStorage.set({ [ACTIVE_BONUS_CONFIG_KEY]: config });
         updateActiveBonusButton(host, config);
-        root.replaceChildren();
+        closeDialog();
       } catch (saveError) {
         console.error("[Ganamos balance extension] No se pudo guardar la configuración del bono activo.", saveError);
         error.textContent = "No se pudo guardar la configuración. Intentá nuevamente.";
@@ -5773,6 +5793,24 @@
       ])
     );
     indicators.append(outageLabel, analyticsIndicators);
+    const cajaSyncIndicators = document.createElement("span");
+    cajaSyncIndicators.className = "active-bonus-caja-sync-indicators";
+    cajaSyncIndicators.setAttribute("aria-label", "Estado de sincronización automática con Caja");
+    for (const [feature, emoji] of [["bonuses", "🎁"], ["chips", "💰"]]) {
+      const indicator = document.createElement("span");
+      indicator.className = `active-bonus-caja-sync-indicator active-bonus-caja-sync-indicator--${feature}`;
+      indicator.dataset.cajaSyncFeature = feature;
+      indicator.setAttribute("role", "img");
+      const icon = document.createElement("span");
+      icon.className = "active-bonus-caja-sync-icon";
+      icon.textContent = emoji;
+      const statusDot = document.createElement("span");
+      statusDot.className = "active-bonus-caja-sync-dot";
+      statusDot.setAttribute("aria-hidden", "true");
+      indicator.append(icon, statusDot);
+      cajaSyncIndicators.append(indicator);
+    }
+    indicators.append(cajaSyncIndicators);
     const settingsIndicators = document.createElement("span");
     settingsIndicators.className = "active-bonus-setting-indicators";
     settingsIndicators.append(
@@ -5804,6 +5842,17 @@
     button.style.pointerEvents = "auto";
     root.style.pointerEvents = "auto";
     document.documentElement.append(host);
+    updateCajaSyncStatusIndicators(host);
+    void chrome.storage.local.get("cajaSyncSettings")
+      .then(({ cajaSyncSettings }) => updateCajaSyncStatusIndicators(host, cajaSyncSettings || {}))
+      .catch((error) => console.error(
+        "[Ganamos balance extension] No se pudo recuperar el estado de sincronización con Caja.",
+        error
+      ));
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local" || !changes.cajaSyncSettings) return;
+      updateCajaSyncStatusIndicators(host, changes.cajaSyncSettings.newValue || {});
+    });
     if (remoteCreateDestinationsLoaded) updateActiveBonusVisibility();
     void readPlatformOutageConfig()
       .then((config) => {
@@ -8799,6 +8848,83 @@
     return host;
   }
 
+  async function syncAgentBalanceToCaja(host, platform, balance, observedAt) {
+    const errorKey = `caja-agent-balance-sync:${platform}`;
+    const remoteWarningKey = `caja-agent-balance-remote:${platform}`;
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: "CAJA_SYNC_AGENT_BALANCE",
+        data: { platform, balance, observedAt }
+      });
+      if (!response?.ok) throw new Error(response?.error || "No se pudo actualizar la ficha en Caja.");
+      cajaAgentSyncErrors.delete(errorKey);
+      dismissToast(errorKey);
+      cajaRemoteSyncWarnings.delete(remoteWarningKey);
+      dismissToast(remoteWarningKey);
+    } catch (error) {
+      console.error("[Ganamos balance extension] No se pudo sincronizar el balance del agente con Caja.", error);
+      if (!cajaAgentSyncErrors.has(errorKey)) {
+        cajaAgentSyncErrors.add(errorKey);
+        showToast(
+          host,
+          "Caja",
+          `El balance de ${platform === "ganamos" ? "Ganamos" : "MultiPanel"} se consultó, pero no se pudo sincronizar con Caja: ${error.message || "error desconocido"}. No repitas la operación financiera.`,
+          "error",
+          errorKey,
+          platform
+        );
+      }
+    }
+  }
+
+  async function syncBonusToCaja(host, username, platform, data) {
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: "CAJA_SYNC_BONUS",
+        data
+      });
+      if (!response?.ok) {
+        throw new Error(response?.error || "No se pudo registrar el bono en Caja.");
+      }
+    } catch (error) {
+      const message = error.message || "error desconocido";
+      console.error("[Ganamos balance extension] La operación terminó, pero no se pudo sincronizar el bono con Caja.", error);
+      showToast(
+        host,
+        username,
+        `La operación en la plataforma se completó, pero no se confirmó el bono en Caja: ${message}. No repitas el depósito o retiro; revisá la caja antes de reintentar la sincronización.`,
+        "error",
+        `caja-bonus-sync:${data.syncId}`,
+        platform
+      );
+    }
+  }
+
+  async function reportCajaRemoteBalanceNotSynced(host, platform) {
+    const warningKey = `caja-agent-balance-remote:${platform}`;
+    try {
+      const stored = await chrome.storage.local.get("cajaSyncSettings");
+      if (stored.cajaSyncSettings?.syncChips !== true) {
+        cajaRemoteSyncWarnings.delete(warningKey);
+        dismissToast(warningKey);
+        return;
+      }
+      if (!cajaRemoteSyncWarnings.has(warningKey)) {
+        cajaRemoteSyncWarnings.add(warningKey);
+        showToast(
+          host,
+          "Caja",
+          `No se sincronizó ${platform === "ganamos" ? "Ganamos" : "MultiPanel"}: hay varios balances remotos y no se puede asumir cuál corresponde a la ficha global.`,
+          "error",
+          warningKey,
+          platform
+        );
+      }
+    } catch (error) {
+      console.error("[Ganamos balance extension] No se pudo consultar la configuración de sincronización de Caja.", error);
+    }
+  }
+
   async function refreshAgentBalance(host = createAgentBalancePanel(), { force = false } = {}) {
     if (platformOutageConfig.ganamos) {
       setAgentBalanceUnavailable(host, "ganamos");
@@ -8822,8 +8948,10 @@
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
       if (destinations.length) {
         await renderRemoteAgentBalances(host, "ganamos", label, amount, destinations);
+        await reportCajaRemoteBalanceNotSynced(host, "ganamos");
         return;
       }
+      const balanceRequestedAt = Date.now();
       const response = await chrome.runtime.sendMessage({
         type: "AGENT_BALANCE_REQUEST",
         ...(force ? { data: { force: true } } : {})
@@ -8833,6 +8961,7 @@
         setAgentBalanceUnavailable(host, "ganamos");
         return;
       }
+      void syncAgentBalanceToCaja(host, "ganamos", response.balance, balanceRequestedAt);
       setAgentBalanceError(host, "ganamos");
       clearAgentBalanceErrorToast("ganamos");
       label.title = `Ganamos: $${formatCurrency(Number(response.balance))}`;
@@ -8879,8 +9008,10 @@
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
       if (destinations.length) {
         await renderRemoteAgentBalances(host, "multipanel", label, amount, destinations);
+        await reportCajaRemoteBalanceNotSynced(host, "multipanel");
         return;
       }
+      const balanceRequestedAt = Date.now();
       const response = await chrome.runtime.sendMessage({
         type: "MULTIPANEL_AGENT_BALANCE_REQUEST",
         ...(force ? { data: { force: true } } : {})
@@ -8890,6 +9021,7 @@
         setAgentBalanceUnavailable(host, "multipanel");
         return;
       }
+      void syncAgentBalanceToCaja(host, "multipanel", response.balance, balanceRequestedAt);
       setAgentBalanceError(host, "multipanel");
       clearAgentBalanceErrorToast("multipanel");
       label.title = `MultiPanel: $${formatCurrency(Number(response.balance))}`;
@@ -10935,6 +11067,14 @@
         return;
       }
       const bonusValue = bonus?.enabled ? Number(bonus.value) : 0;
+      const recoveryLoad = operation === "withdrawal"
+        ? numericInputValue(loadAmountInput) || 0
+        : 0;
+      const recoveryPercent = operation === "withdrawal"
+        ? numericInputValue(recoveryPercentInput) || 0
+        : 0;
+      const recoveryBonusValue = Math.ceil(recoveryLoad * recoveryPercent / 100);
+      const cajaSyncId = crypto.randomUUID();
       if (operation === "deposit" && bonusDisabled && !advertisingDeposit && bonusValue > 0) {
         confirm.disabled = true;
         const shouldContinue = await confirmDisabledBonusDeposit(
@@ -10975,6 +11115,18 @@
           const bonusSummary = `$${formatCurrency(bonusValue)}`;
           const pendingVerification = operation === "deposit" &&
             response.verification?.status !== "verified";
+          const cajaBonusValue = operation === "deposit" ? bonusValue : recoveryBonusValue;
+          const cajaBonusSyncData = !pendingVerification && cajaBonusValue > 0
+            ? {
+              syncId: cajaSyncId,
+              value: cajaBonusValue,
+              type: operation === "withdrawal"
+                ? "recovered"
+                : advertisingDeposit
+                  ? "publicity"
+                  : "granted"
+            }
+            : null;
           let movementSaved = true;
           if (!skipMovementRecord) {
             try {
@@ -11020,6 +11172,9 @@
           }
           if (bonusClipboardWriteFailed) {
             showToast(host, username, "El depósito se completó, pero no se pudo copiar el bono al portapapeles.", "error");
+          }
+          if (cajaBonusSyncData) {
+            void syncBonusToCaja(host, username, selectedPlatform, cajaBonusSyncData);
           }
           void refreshBalance(host);
           if (selectedPlatform === "ganamos") void refreshAgentBalance(undefined, { force: true });

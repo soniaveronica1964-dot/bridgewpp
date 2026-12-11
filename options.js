@@ -9,6 +9,20 @@ const userCreationPasswordInput = document.querySelector("#userCreationPassword"
 const defaultWithdrawalLimitInput = document.querySelector("#defaultWithdrawalLimit");
 const hint = document.querySelector("#hint");
 const status = document.querySelector("#status");
+const cajaSyncForm = document.querySelector("#cajaSyncSettings");
+const cajaSyncStatus = document.querySelector("#cajaSyncStatus");
+const cajaSyncBonusesInput = document.querySelector("#syncCajaBonuses");
+const cajaSyncChipsInput = document.querySelector("#syncCajaChips");
+const verifiedCajaOrigins = new Set();
+const cajaEnvironment = {
+  url: document.querySelector("#cajaUrl"),
+  key: document.querySelector("#cajaKey"),
+  connectionStatus: document.querySelector("#cajaConnectionStatus"),
+  box: document.querySelector("#cajaBox"),
+  ganamos: document.querySelector("#cajaGanamos"),
+  multipanel: document.querySelector("#cajaMultiPanel"),
+  button: document.querySelector("#testCajaConnection")
+};
 const backupForm = document.querySelector("#backupForm");
 const backupLabelInput = document.querySelector("#backupLabel");
 const backupPassphraseInput = document.querySelector("#backupPassphrase");
@@ -54,6 +68,301 @@ const remoteDestinationFields = [1, 2, 3].map((index) => ({
   ganamosSuffix: document.querySelector(`#remoteGanamosSuffix${index}`),
   multiPanelSuffix: document.querySelector(`#remoteMultiPanelSuffix${index}`)
 }));
+
+function updateCajaSyncStatus(settings, prefix = "Configuración cargada.") {
+  const enabledFeatures = [
+    settings.syncBonuses && "bonos",
+    settings.syncChips && "fichas"
+  ].filter(Boolean);
+  if (!enabledFeatures.length) {
+    cajaSyncStatus.textContent = `${prefix} Las sincronizaciones están apagadas.`;
+    return;
+  }
+  const environment = settings.environment;
+  const connectionReady = Boolean(
+    environment?.supabaseUrl && environment?.anonKey && environment?.boxId
+  );
+  const platformsReady = !settings.syncChips ||
+    Boolean(environment?.platforms?.ganamosId && environment?.platforms?.multipanelId);
+  cajaSyncStatus.textContent = connectionReady && platformsReady
+    ? `${prefix} Sincronización automática de ${enabledFeatures.join(" y ")} habilitada para esta conexión.`
+    : `${prefix} La sincronización de ${enabledFeatures.join(" y ")} está seleccionada, pero todavía no se ejecutará hasta completar la conexión, la caja y las plataformas de Supabase.`;
+}
+
+function getSavedCajaEnvironment(settings) {
+  if (settings?.environment && typeof settings.environment === "object") {
+    return settings.environment;
+  }
+  const legacyDestination = ["europa", "celta"].includes(settings?.destination)
+    ? settings.destination
+    : "europa";
+  return settings?.environments?.[legacyDestination] || {};
+}
+
+function isSupabaseServiceRoleKey(key) {
+  if (/^sb_secret_/i.test(key)) return true;
+  const payload = key.split(".")[1];
+  if (!payload) return false;
+  try {
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    return decoded.role === "service_role";
+  } catch {
+    return false;
+  }
+}
+
+function getCajaEnvironmentCredentials(environment) {
+  const rawUrl = environment.url.value.trim();
+  const key = environment.key.value.trim();
+  if (!rawUrl || !key) throw new Error("Ingresá la URL y la clave pública de Supabase.");
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error("La URL de Supabase no es válida.");
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+    (url.pathname !== "/" && url.pathname !== "")) {
+    throw new Error("Usá el origen HTTPS de Supabase, sin ruta, usuario, contraseña ni parámetros.");
+  }
+  if (isSupabaseServiceRoleKey(key)) {
+    throw new Error("No uses una clave service_role; ingresá la clave pública anon/publishable.");
+  }
+  return { origin: url.origin, key };
+}
+
+async function cajaSupabaseRequest(environment, path) {
+  const { origin, key } = getCajaEnvironmentCredentials(environment);
+  const response = await fetch(new URL(path, `${origin}/`), {
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      Accept: "application/json"
+    }
+  });
+  const responseText = await response.text();
+  let result = null;
+  if (responseText) {
+    try {
+      result = JSON.parse(responseText);
+    } catch {
+      throw new Error(`Supabase devolvió una respuesta no válida (${response.status}).`);
+    }
+  }
+  if (!response.ok) {
+    const message = typeof result?.message === "string"
+      ? result.message
+      : typeof result?.error_description === "string"
+        ? result.error_description
+        : `Error HTTP ${response.status}`;
+    throw new Error(`No se pudo consultar Supabase: ${message}`);
+  }
+  if (!Array.isArray(result)) throw new Error("Supabase devolvió una lista con formato inesperado.");
+  return result;
+}
+
+function setSelectOptions(select, rows, selectedValue, emptyLabel) {
+  select.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = emptyLabel;
+  select.append(placeholder);
+  for (const row of rows) {
+    const option = document.createElement("option");
+    option.value = String(row.id);
+    option.textContent = `${row.nombre} (ID ${row.id})`;
+    select.append(option);
+  }
+  select.value = rows.some((row) => String(row.id) === String(selectedValue))
+    ? String(selectedValue)
+    : "";
+}
+
+async function loadCajaPlatforms(selectedValues = {}) {
+  const environment = cajaEnvironment;
+  const boxId = environment.box.value;
+  if (!boxId) {
+    setSelectOptions(environment.ganamos, [], "", "Seleccioná una caja");
+    setSelectOptions(environment.multipanel, [], "", "Seleccioná una caja");
+    environment.ganamos.disabled = true;
+    environment.multipanel.disabled = true;
+    return;
+  }
+  environment.ganamos.disabled = true;
+  environment.multipanel.disabled = true;
+  setSelectOptions(environment.ganamos, [], "", "Cargando plataformas...");
+  setSelectOptions(environment.multipanel, [], "", "Cargando plataformas...");
+  const query = new URLSearchParams({
+    select: "id,nombre",
+    caja_id: `eq.${boxId}`,
+    order: "id.asc"
+  });
+  const platforms = await cajaSupabaseRequest(environment, `/rest/v1/plataformas?${query}`);
+  if (platforms.some((platform) =>
+    !platform || !Number.isSafeInteger(Number(platform.id)) ||
+    typeof platform.nombre !== "string")) {
+    throw new Error("La lista de plataformas de Caja contiene datos no válidos.");
+  }
+  setSelectOptions(environment.ganamos, platforms, selectedValues.ganamos, "Elegí la plataforma Ganamos");
+  setSelectOptions(environment.multipanel, platforms, selectedValues.multipanel, "Elegí la plataforma MultiPanel");
+  environment.ganamos.disabled = platforms.length === 0;
+  environment.multipanel.disabled = platforms.length === 0;
+}
+
+async function testCajaConnection() {
+  const environment = cajaEnvironment;
+  environment.button.disabled = true;
+  environment.connectionStatus.textContent = "Solicitando permiso y verificando Supabase...";
+  try {
+    const { origin } = getCajaEnvironmentCredentials(environment);
+    const granted = await chrome.permissions.request({ origins: [`${origin}/*`] });
+    if (!granted) throw new Error("Chrome no concedió permiso para conectar con este proyecto.");
+    const query = new URLSearchParams({ select: "id,nombre", order: "id.asc" });
+    const boxes = await cajaSupabaseRequest(environment, `/rest/v1/cajas?${query}`);
+    if (boxes.some((box) =>
+      !box || !Number.isSafeInteger(Number(box.id)) || typeof box.nombre !== "string")) {
+      throw new Error("La lista de cajas de Supabase contiene datos no válidos.");
+    }
+    const stored = await chrome.storage.local.get("cajaSyncSettings");
+    const savedEnvironment = getSavedCajaEnvironment(stored.cajaSyncSettings);
+    const savedOrigin = typeof savedEnvironment.supabaseUrl === "string" &&
+      savedEnvironment.supabaseUrl.trim()
+      ? new URL(savedEnvironment.supabaseUrl).origin
+      : "";
+    const sameProject = savedOrigin === origin;
+    setSelectOptions(environment.box, boxes, sameProject ? savedEnvironment.boxId : null, "Elegí una caja");
+    if (!boxes.length) throw new Error("La conexión funciona, pero la base no contiene cajas.");
+    await loadCajaPlatforms(sameProject ? savedEnvironment.platforms : {});
+    const activeQuery = new URLSearchParams({
+      select: "id",
+      caja_id: `eq.${environment.box.value}`,
+      abierto: "eq.true",
+      limit: "2"
+    });
+    let activeShiftMessage = "Elegí una caja para revisar su turno abierto.";
+    if (environment.box.value) {
+      const activeShifts = await cajaSupabaseRequest(environment, `/rest/v1/turnos?${activeQuery}`);
+      activeShiftMessage = activeShifts.length === 1
+        ? "Se encontró un turno abierto."
+        : activeShifts.length === 0
+          ? "Conexión correcta; esta caja no tiene turno abierto ahora."
+          : "La caja devolvió más de un turno abierto; no se habilitará la sincronización.";
+    }
+    verifiedCajaOrigins.add(origin);
+    environment.connectionStatus.textContent =
+      `Conexión correcta. ${boxes.length} caja(s). ${activeShiftMessage}`;
+  } catch (error) {
+    environment.connectionStatus.textContent = error.message || "No se pudo verificar Supabase.";
+  } finally {
+    environment.button.disabled = false;
+  }
+}
+
+async function loadCajaSyncSettings() {
+  try {
+    const stored = await chrome.storage.local.get("cajaSyncSettings");
+    const settings = stored.cajaSyncSettings;
+    const savedEnvironment = getSavedCajaEnvironment(settings);
+    const currentSettings = {
+      syncBonuses: settings?.syncBonuses === true,
+      syncChips: settings?.syncChips === true,
+      environment: savedEnvironment
+    };
+    cajaSyncBonusesInput.checked = currentSettings.syncBonuses;
+    cajaSyncChipsInput.checked = currentSettings.syncChips;
+    cajaEnvironment.url.value = typeof savedEnvironment.supabaseUrl === "string"
+      ? savedEnvironment.supabaseUrl
+      : "";
+    cajaEnvironment.key.value = typeof savedEnvironment.anonKey === "string"
+      ? savedEnvironment.anonKey
+      : "";
+    if (savedEnvironment.boxId != null) {
+      setSelectOptions(cajaEnvironment.box,
+        [{ id: savedEnvironment.boxId, nombre: savedEnvironment.boxName || "Caja guardada" }],
+        savedEnvironment.boxId, "Elegí una caja");
+    }
+    if (savedEnvironment.platforms) {
+      setSelectOptions(cajaEnvironment.ganamos,
+        savedEnvironment.platforms.ganamosId == null ? [] : [{
+          id: savedEnvironment.platforms.ganamosId,
+          nombre: savedEnvironment.platforms.ganamosName || "Plataforma guardada"
+        }],
+        savedEnvironment.platforms.ganamosId, "Elegí la plataforma Ganamos");
+      setSelectOptions(cajaEnvironment.multipanel,
+        savedEnvironment.platforms.multipanelId == null ? [] : [{
+          id: savedEnvironment.platforms.multipanelId,
+          nombre: savedEnvironment.platforms.multipanelName || "Plataforma guardada"
+        }],
+        savedEnvironment.platforms.multipanelId, "Elegí la plataforma MultiPanel");
+      cajaEnvironment.ganamos.disabled = savedEnvironment.platforms.ganamosId == null;
+      cajaEnvironment.multipanel.disabled = savedEnvironment.platforms.multipanelId == null;
+    }
+    updateCajaSyncStatus(currentSettings);
+  } catch (error) {
+    cajaSyncStatus.textContent = `No se pudo cargar la configuración de Caja: ${error.message}`;
+  }
+}
+
+cajaSyncForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const stored = await chrome.storage.local.get("cajaSyncSettings");
+    const previousSettings = stored.cajaSyncSettings || {};
+    const previousEnvironment = getSavedCajaEnvironment(previousSettings);
+    const settings = {
+      ...previousSettings,
+      syncBonuses: cajaSyncBonusesInput.checked,
+      syncChips: cajaSyncChipsInput.checked,
+      environment: {}
+    };
+    const rawUrl = cajaEnvironment.url.value.trim();
+    const key = cajaEnvironment.key.value.trim();
+    if (rawUrl || key) getCajaEnvironmentCredentials(cajaEnvironment);
+    if (Boolean(rawUrl) !== Boolean(key)) {
+      throw new Error("Completá la URL y la clave pública de Supabase.");
+    }
+    const boxId = cajaEnvironment.box.value || null;
+    const selectedBox = [...cajaEnvironment.box.options].find((option) => option.value === boxId);
+    const platforms = {
+      ganamosId: cajaEnvironment.ganamos.value || null,
+      ganamosName: cajaEnvironment.ganamos.selectedOptions[0]?.textContent?.replace(/ \(ID \d+\)$/, "") || null,
+      multipanelId: cajaEnvironment.multipanel.value || null,
+      multipanelName: cajaEnvironment.multipanel.selectedOptions[0]?.textContent?.replace(/ \(ID \d+\)$/, "") || null
+    };
+    const origin = rawUrl ? new URL(rawUrl).origin : "";
+    if (boxId && origin && !verifiedCajaOrigins.has(origin) &&
+      (settings.syncBonuses || settings.syncChips)) {
+      throw new Error("Probá la conexión antes de habilitar la sincronización.");
+    }
+    settings.environment = {
+      supabaseUrl: origin,
+      anonKey: key || previousEnvironment.anonKey || "",
+      boxId,
+      boxName: selectedBox?.textContent?.replace(/ \(ID \d+\)$/, "") || null,
+      platforms
+    };
+    const activeEnvironment = settings.environment;
+    if ((settings.syncBonuses || settings.syncChips) &&
+      (!activeEnvironment.supabaseUrl || !activeEnvironment.anonKey || !activeEnvironment.boxId)) {
+      throw new Error("Probá la conexión y elegí una caja antes de habilitar sincronizaciones.");
+    }
+    if (settings.syncChips &&
+      (!activeEnvironment.platforms.ganamosId || !activeEnvironment.platforms.multipanelId)) {
+      throw new Error("Elegí las plataformas de Caja para Ganamos y MultiPanel antes de sincronizar fichas.");
+    }
+    if (settings.syncChips &&
+      activeEnvironment.platforms.ganamosId === activeEnvironment.platforms.multipanelId) {
+      throw new Error("Ganamos y MultiPanel deben apuntar a plataformas distintas en Caja.");
+    }
+    delete settings.destination;
+    delete settings.environments;
+    await chrome.storage.local.set({ cajaSyncSettings: settings });
+    updateCajaSyncStatus(settings, "Configuración de Caja guardada.");
+  } catch (error) {
+    cajaSyncStatus.textContent = `No se pudo guardar la configuración de Caja: ${error.message}`;
+  }
+});
 
 function canonicalJson(value, depth = 0) {
   if (depth > 64) throw new Error("Los datos tienen una estructura demasiado profunda.");
@@ -1141,6 +1450,25 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   }
 });
 
+const invalidateConnection = () => {
+  verifiedCajaOrigins.clear();
+  setSelectOptions(cajaEnvironment.box, [], "", "Volvé a probar la conexión");
+  setSelectOptions(cajaEnvironment.ganamos, [], "", "Seleccioná una caja");
+  setSelectOptions(cajaEnvironment.multipanel, [], "", "Seleccioná una caja");
+  cajaEnvironment.ganamos.disabled = true;
+  cajaEnvironment.multipanel.disabled = true;
+  cajaEnvironment.connectionStatus.textContent =
+    "Cambió la conexión; volvé a probarla antes de habilitar una sincronización.";
+};
+cajaEnvironment.url.addEventListener("input", invalidateConnection);
+cajaEnvironment.key.addEventListener("input", invalidateConnection);
+cajaEnvironment.box.addEventListener("change", () => {
+  loadCajaPlatforms().catch((error) => {
+    cajaEnvironment.connectionStatus.textContent = error.message || "No se pudieron cargar las plataformas.";
+  });
+});
+cajaEnvironment.button.addEventListener("click", () => void testCajaConnection());
+
 stateStorage.get([
   "bridgeRole",
   "bridgeToken",
@@ -1189,3 +1517,5 @@ stateStorage.get([
   .catch((error) => {
     status.textContent = `No se pudo cargar la configuración: ${error.message}`;
   });
+
+void loadCajaSyncSettings();

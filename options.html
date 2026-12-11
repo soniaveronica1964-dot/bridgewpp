@@ -25,6 +25,9 @@
       #importPreview { padding: 12px; border: 1px solid #dadce0; border-radius: 8px; }
       #importPreview[hidden] { display: none; }
       button { margin-top: 12px; cursor: pointer; }
+      .toggle-row { display: flex; align-items: center; gap: 10px; }
+      .toggle-row input { width: auto; }
+      .caja-environment[hidden] { display: none; }
     </style>
   </head>
   <body>
@@ -106,6 +109,57 @@
       <button type="submit">Guardar configuración</button>
       <p id="status" role="status" aria-live="polite"></p>
     </form>
+    <section aria-labelledby="cajaSyncHeading">
+      <h2 id="cajaSyncHeading">Sincronización automática con Caja</h2>
+      <p class="hint">
+        Configurá aquí una sola conexión de Caja para este perfil de Chrome.
+        Elegí qué datos subir y guardá la configuración en esta página.
+      </p>
+      <form id="cajaSyncSettings">
+        <fieldset>
+          <legend>Datos a sincronizar</legend>
+          <label class="toggle-row">
+            <input id="syncCajaBonuses" type="checkbox">
+            Subir automáticamente los bonos
+          </label>
+          <label class="toggle-row">
+            <input id="syncCajaChips" type="checkbox">
+            Sincronizar el balance de fichas
+          </label>
+        </fieldset>
+        <fieldset class="caja-environment">
+          <legend>Conexión de Caja</legend>
+          <label for="cajaUrl">URL del proyecto Supabase</label>
+          <input id="cajaUrl" type="url" inputmode="url"
+            placeholder="https://proyecto.supabase.co" autocomplete="url">
+          <label for="cajaKey">Clave pública anon/publishable</label>
+          <input id="cajaKey" type="password" autocomplete="off" spellcheck="false">
+          <button type="button" id="testCajaConnection">
+            Probar conexión y cargar cajas/plataformas
+          </button>
+          <p id="cajaConnectionStatus" role="status" aria-live="polite"></p>
+          <label for="cajaBox">Caja</label>
+          <select id="cajaBox">
+            <option value="">Primero probá la conexión</option>
+          </select>
+          <label for="cajaGanamos">Plataforma Caja para Ganamos</label>
+          <select id="cajaGanamos" disabled>
+            <option value="">Seleccioná una caja</option>
+          </select>
+          <label for="cajaMultiPanel">Plataforma Caja para MultiPanel</label>
+          <select id="cajaMultiPanel" disabled>
+            <option value="">Seleccioná una caja</option>
+          </select>
+        </fieldset>
+        <p class="hint">
+          La clave se guarda localmente en este perfil de Chrome. Usá únicamente
+          una clave pública; nunca ingreses una clave service_role. La sincronización
+          utiliza únicamente esta conexión y la caja seleccionada.
+        </p>
+        <button type="submit">Guardar configuración de Caja</button>
+        <p id="cajaSyncStatus" role="status" aria-live="polite"></p>
+      </form>
+    </section>
     <section aria-labelledby="backupHeading">
       <h2 id="backupHeading">Respaldo de este perfil Chrome</h2>
       <p class="hint">

@@ -221,6 +221,57 @@ test("legacy suffix options normalize comma-separated letters and reject conflic
   );
 });
 
+test("saving the single Caja connection migrates the previously selected environment", async () => {
+  const environments = Object.fromEntries(["europa", "celta"].map((name, index) => {
+    const boxId = index + 1;
+    return [name, {
+      supabaseUrl: `https://${name}.supabase.co`,
+      anonKey: `anon-${name}`,
+      boxId,
+      boxName: `Caja ${name}`,
+      platforms: {
+        ganamosId: boxId * 10,
+        ganamosName: "Ganamos",
+        multipanelId: boxId * 10 + 1,
+        multipanelName: "MultiPanel"
+      }
+    }];
+  }));
+  const { context, elements, handlers } = createOptionsContext({
+    cajaSyncSettings: {
+      destination: "celta",
+      syncBonuses: false,
+      syncChips: false,
+      environments
+    }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const saved = environments.celta;
+  const box = elements.get("#cajaBox");
+  box.value = String(saved.boxId);
+  box.options = [{ value: String(saved.boxId), textContent: `${saved.boxName} (ID ${saved.boxId})` }];
+  for (const [suffix, platformId, platformName] of [
+    ["Ganamos", saved.platforms.ganamosId, "Ganamos"],
+    ["MultiPanel", saved.platforms.multipanelId, "MultiPanel"]
+  ]) {
+    const platform = elements.get(`#caja${suffix}`);
+    platform.value = String(platformId);
+    platform.selectedOptions = [{ textContent: `${platformName} (ID ${platformId})` }];
+  }
+
+  await handlers.get("#cajaSyncSettings:submit")({ preventDefault() {} });
+
+  const updated = JSON.parse(JSON.stringify(
+    vm.runInContext("mockStorage.cajaSyncSettings", context)
+  ));
+  assert.equal(updated.syncBonuses, false);
+  assert.equal(updated.syncChips, false);
+  assert.equal(updated.environment.anonKey, "anon-celta");
+  assert.equal(updated.environment.boxId, String(saved.boxId));
+  assert.equal("destination" in updated, false);
+  assert.equal("environments" in updated, false);
+});
+
 test("options can enroll a new empty profile without importing a backup", async () => {
   const serverId = "11111111-1111-4111-8111-111111111111";
   const workspaceId = "22222222-2222-4222-8222-222222222222";

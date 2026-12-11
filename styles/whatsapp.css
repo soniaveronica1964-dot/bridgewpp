@@ -784,10 +784,10 @@
 .active-bonus-surface {
   position: absolute;
   z-index: 0;
-  top: -112px;
+  top: -136px;
   left: -12px;
   width: 64px;
-  height: 170px;
+  height: 194px;
   border-radius: 9px;
   background: #1c1f1e;
   pointer-events: none;
@@ -900,6 +900,47 @@
   gap: 5px;
 }
 
+.active-bonus-caja-sync-indicators {
+  position: absolute;
+  z-index: 2;
+  top: -24px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  transform: translateX(-50%);
+}
+
+.active-bonus-caja-sync-indicator {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+}
+
+.active-bonus-caja-sync-icon {
+  font-size: 14px;
+  line-height: 1;
+  filter: grayscale(1);
+  opacity: 0.8;
+}
+
+.active-bonus-caja-sync-dot {
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid #1c1f1e;
+  border-radius: 50%;
+  background: #e05252;
+}
+
+.active-bonus-caja-sync-indicator[data-enabled="true"] .active-bonus-caja-sync-dot {
+  background: #00c781;
+}
+
 .active-bonus-indicator--copy,
 .active-bonus-indicator--invert,
 .active-bonus-indicator--unread,
@@ -992,6 +1033,11 @@
 
 :host([data-bonus-type="none"]) .active-bonus-indicators {
   top: -88px;
+}
+
+:host([data-bonus-type="none"]) .active-bonus-surface {
+  top: -112px;
+  height: 170px;
 }
 
 :host([data-bonus-type="double"]) .active-bonus-button svg {
