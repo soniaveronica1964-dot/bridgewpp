@@ -253,6 +253,8 @@ function validateActiveBonusConfig(config) {
   if (config === null) return true;
   if (!config || typeof config !== "object" || typeof config.enabled !== "boolean") return false;
   if (config.copyBonus !== undefined && typeof config.copyBonus !== "boolean") return false;
+  if (config.syncCajaBonuses !== undefined && typeof config.syncCajaBonuses !== "boolean") return false;
+  if (config.syncCajaChips !== undefined && typeof config.syncCajaChips !== "boolean") return false;
   if (config.invertDepositButtons !== undefined &&
     typeof config.invertDepositButtons !== "boolean") return false;
   if (config.activeAdvertising !== undefined &&

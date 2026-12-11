@@ -922,8 +922,8 @@
 .active-bonus-caja-sync-icon {
   font-size: 14px;
   line-height: 1;
-  filter: grayscale(1);
-  opacity: 0.8;
+  filter: grayscale(1) brightness(0.5);
+  opacity: 1;
 }
 
 .active-bonus-caja-sync-dot {
@@ -1463,7 +1463,7 @@
 
 .active-bonus-settings {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
   min-width: 0;
 }
@@ -1471,6 +1471,7 @@
 .platform-outage-settings {
   display: grid;
   gap: 7px;
+  margin-top: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--bonus-border);
 }
@@ -1516,32 +1517,31 @@
 }
 
 .active-bonus-advertising-setting {
-  position: relative;
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 6px;
   min-width: 0;
   min-height: 50px;
-  margin-bottom: 10px;
-  padding: 0 13px;
+  margin-bottom: 0;
+  padding: 6px 10px;
   border: 2px solid #36bce8;
   border-radius: 12px;
   background: #202d2d;
 }
 
 .active-bonus-advertising-setting .active-bonus-setting-toggle {
-  flex: 1 1 auto;
-  min-height: 48px;
+  width: 100%;
+  min-height: 42px;
   padding: 0;
   border: 0;
   background: transparent;
 }
 
 .active-bonus-advertising-percent {
-  position: absolute;
-  right: 68px;
-  display: inline-flex;
-  flex: 0 0 auto;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin: 0;
   color: #d7dfdd;
@@ -1610,6 +1610,20 @@
 
 .active-bonus-dialog .active-bonus-setting-toggle--mouse {
   border: 2px solid #a34ce8;
+}
+
+.active-bonus-dialog .active-bonus-retirements-button {
+  border: 2px solid #667270;
+}
+
+.active-bonus-dialog .active-bonus-retirements-button:hover:not(:disabled) {
+  border-color: #8b9694;
+  background: var(--bonus-surface);
+}
+
+.active-bonus-dialog .active-bonus-retirements-button:focus-visible {
+  outline: 2px solid var(--bonus-accent);
+  outline-offset: 2px;
 }
 
 .active-bonus-setting-toggle > span:last-child {

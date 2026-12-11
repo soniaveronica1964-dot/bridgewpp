@@ -11,8 +11,6 @@ const hint = document.querySelector("#hint");
 const status = document.querySelector("#status");
 const cajaSyncForm = document.querySelector("#cajaSyncSettings");
 const cajaSyncStatus = document.querySelector("#cajaSyncStatus");
-const cajaSyncBonusesInput = document.querySelector("#syncCajaBonuses");
-const cajaSyncChipsInput = document.querySelector("#syncCajaChips");
 const verifiedCajaOrigins = new Set();
 const cajaEnvironment = {
   url: document.querySelector("#cajaUrl"),
@@ -269,8 +267,6 @@ async function loadCajaSyncSettings() {
       syncChips: settings?.syncChips === true,
       environment: savedEnvironment
     };
-    cajaSyncBonusesInput.checked = currentSettings.syncBonuses;
-    cajaSyncChipsInput.checked = currentSettings.syncChips;
     cajaEnvironment.url.value = typeof savedEnvironment.supabaseUrl === "string"
       ? savedEnvironment.supabaseUrl
       : "";
@@ -312,8 +308,8 @@ cajaSyncForm.addEventListener("submit", async (event) => {
     const previousEnvironment = getSavedCajaEnvironment(previousSettings);
     const settings = {
       ...previousSettings,
-      syncBonuses: cajaSyncBonusesInput.checked,
-      syncChips: cajaSyncChipsInput.checked,
+      syncBonuses: previousSettings.syncBonuses === true,
+      syncChips: previousSettings.syncChips === true,
       environment: {}
     };
     const rawUrl = cajaEnvironment.url.value.trim();

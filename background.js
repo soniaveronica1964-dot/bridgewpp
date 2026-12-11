@@ -1706,6 +1706,8 @@ function isValidActiveBonusConfig(config) {
   if (config === null) return true;
   if (!config || typeof config !== "object" || typeof config.enabled !== "boolean") return false;
   if (config.copyBonus !== undefined && typeof config.copyBonus !== "boolean") return false;
+  if (config.syncCajaBonuses !== undefined && typeof config.syncCajaBonuses !== "boolean") return false;
+  if (config.syncCajaChips !== undefined && typeof config.syncCajaChips !== "boolean") return false;
   if (config.invertDepositButtons !== undefined &&
     typeof config.invertDepositButtons !== "boolean") return false;
   if (config.activeAdvertising !== undefined &&
@@ -1747,6 +1749,27 @@ function isValidActiveBonusConfig(config) {
     if (!Number.isSafeInteger(totalWeight)) return false;
   }
   return totalWeight > 0;
+}
+
+async function syncCajaSyncSettingsFromBonusConfig(config) {
+  const updates = {};
+  if (config == null) {
+    updates.syncBonuses = false;
+    updates.syncChips = false;
+  } else if (typeof config.syncCajaBonuses === "boolean") {
+    updates.syncBonuses = config.syncCajaBonuses;
+  }
+  if (config != null && typeof config.syncCajaChips === "boolean") {
+    updates.syncChips = config.syncCajaChips;
+  }
+  if (!Object.keys(updates).length) return;
+
+  const stored = await chrome.storage.local.get("cajaSyncSettings");
+  const currentSettings = stored.cajaSyncSettings || {};
+  if (Object.entries(updates).every(([key, value]) => currentSettings[key] === value)) return;
+  await chrome.storage.local.set({
+    cajaSyncSettings: { ...currentSettings, ...updates }
+  });
 }
 
 function isValidBridgeProfileIds(profileIds) {
@@ -3172,9 +3195,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 extensionStateOnChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" ||
-    (!changes.activeBonusConfig && !changes[HIDDEN_ADVERTISING_PROFILES_KEY] &&
-      !changes[PLATFORM_OUTAGE_CONFIG_KEY])) return;
+  if (areaName !== "local") return;
+  if (changes.activeBonusConfig) {
+    void syncCajaSyncSettingsFromBonusConfig(changes.activeBonusConfig.newValue)
+      .catch((error) => console.error(
+        "[Ganamos balance extension] No se pudieron sincronizar los interruptores locales de Caja.",
+        error
+      ));
+  }
+  if (!changes.activeBonusConfig && !changes[HIDDEN_ADVERTISING_PROFILES_KEY] &&
+    !changes[PLATFORM_OUTAGE_CONFIG_KEY]) return;
   void getBridgeSettings()
     .then(({ role }) => {
       if (role !== "primary") return null;

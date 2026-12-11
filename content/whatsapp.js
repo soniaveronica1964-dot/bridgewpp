@@ -2251,6 +2251,8 @@
     if (!config || typeof config !== "object" ||
       typeof config.enabled !== "boolean" || !ACTIVE_BONUS_TYPES.includes(config.type)) return null;
     if (config.copyBonus !== undefined && typeof config.copyBonus !== "boolean") return null;
+    if (config.syncCajaBonuses !== undefined && typeof config.syncCajaBonuses !== "boolean") return null;
+    if (config.syncCajaChips !== undefined && typeof config.syncCajaChips !== "boolean") return null;
     if (config.invertDepositButtons !== undefined &&
       typeof config.invertDepositButtons !== "boolean") return null;
     if (config.activeAdvertising !== undefined &&
@@ -5073,6 +5075,7 @@
   async function openActiveBonusDialog(host) {
     let savedConfig = null;
     let savedOutageConfig;
+    let savedCajaSyncSettings = {};
     try {
       [savedConfig, savedOutageConfig] = await Promise.all([
         readActiveBonusConfig(),
@@ -5082,6 +5085,12 @@
       console.error("[Ganamos balance extension] No se pudieron cargar las configuraciones del panel.", error);
       showToast(host, "Configuración", error.message || "No se pudo cargar la configuración.", "error");
       return;
+    }
+    try {
+      const stored = await chrome.storage.local.get("cajaSyncSettings");
+      savedCajaSyncSettings = stored.cajaSyncSettings || {};
+    } catch (error) {
+      console.error("[Ganamos balance extension] No se pudieron cargar los interruptores de sincronización con Caja.", error);
     }
     applyPlatformOutageConfig(savedOutageConfig);
 
@@ -5378,6 +5387,26 @@
     const { label: markUnreadLabel, input: markUnreadInput } =
       createBonusSettingToggle("Marcar No Leídos", savedConfig?.markUnreadAfterStatusUpdate === true);
     markUnreadLabel.classList.add("active-bonus-setting-toggle--unread");
+    const { label: cajaBonusesLabel, input: cajaBonusesInput } =
+      createBonusSettingToggle(
+        "Subir bonos a Caja",
+        savedConfig?.syncCajaBonuses ?? savedCajaSyncSettings.syncBonuses === true
+      );
+    const { label: cajaChipsLabel, input: cajaChipsInput } =
+      createBonusSettingToggle(
+        "Sincronizar balance de fichas con Caja",
+        savedConfig?.syncCajaChips ?? savedCajaSyncSettings.syncChips === true
+      );
+    const withdrawalsButton = document.createElement("button");
+    withdrawalsButton.type = "button";
+    withdrawalsButton.className = "active-bonus-setting-toggle active-bonus-retirements-button";
+    withdrawalsButton.textContent = "Retiros";
+    withdrawalsButton.title = "Retiros: abrir historial";
+    withdrawalsButton.setAttribute("aria-label", withdrawalsButton.title);
+    withdrawalsButton.addEventListener("click", () => {
+      modal.remove();
+      createWithdrawalHistoryDialog(host);
+    });
     const { label: mouseSideButtonsLabel, input: mouseSideButtonsInput } =
       createBonusSettingToggle(
         "Botones del mouse",
@@ -5407,11 +5436,14 @@
     updateAdvertisingPercentVisibility();
     advertisingSetting.append(activeAdvertisingLabel, advertisingPercentLabel);
     bonusSettings.append(
-      copyBonusLabel,
-      invertDepositButtonsLabel,
+      cajaBonusesLabel,
+      cajaChipsLabel,
+      withdrawalsButton,
+      advertisingSetting,
       markUnreadLabel,
       mouseSideButtonsLabel,
-      advertisingSetting
+      copyBonusLabel,
+      invertDepositButtonsLabel
     );
     const outageSettings = document.createElement("div");
     outageSettings.className = "platform-outage-settings";
@@ -5627,6 +5659,8 @@
         copyBonus: copyBonusInput.checked,
         invertDepositButtons: invertDepositButtonsInput.checked,
         markUnreadAfterStatusUpdate: markUnreadInput.checked,
+        syncCajaBonuses: cajaBonusesInput.checked,
+        syncCajaChips: cajaChipsInput.checked,
         mouseSideButtonsEnabled: mouseSideButtonsInput.checked,
         activeAdvertising: activeAdvertisingInput.checked,
         advertisingPercent
