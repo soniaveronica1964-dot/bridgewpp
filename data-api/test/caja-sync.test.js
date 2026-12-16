@@ -218,7 +218,8 @@ test("bonus sync inserts one categorized line and recalculates Caja totals", asy
   const event = {
     syncId: "7e3cfafb-9e4a-4886-932f-7c82464e0052",
     value: 3000,
-    type: "publicity"
+    type: "publicity",
+    platformOrigin: 2
   };
 
   const first = await sync.syncBonus(event);
@@ -230,6 +231,7 @@ test("bonus sync inserts one categorized line and recalculates Caja totals", asy
   assert.equal(lines[0].valor, 3000);
   assert.equal(lines[0].recuperado, false);
   assert.equal(lines[0].es_publicidad, true);
+  assert.equal(lines[0].plataforma_origen, 2);
   assert.equal(lines[0].notas, `BridgeWPP:${event.syncId}`);
   assert.deepEqual(storedTotals, {
     total_otorgado: 0,

@@ -10533,7 +10533,7 @@
     const amountInput = document.createElement("input");
     configureNumericInput(amountInput);
     amountInput.placeholder = "-";
-    amountInput.required = true;
+    amountInput.required = operation === "withdrawal";
     amountLabel.append(createInputAffix(amountInput, "$"));
     amountEntry.append(amountLabel);
     dialog.append(amountEntry);
@@ -11008,26 +11008,23 @@
     else updateWithdrawalSummary();
     dialog.addEventListener("submit", async (event) => {
       event.preventDefault();
-      let numericAmount = numericInputValue(amountInput);
+      const enteredAmount = numericInputValue(amountInput);
       const amountIsEmpty = amountInput.value.trim() === "";
       const numericBonus = numericInputValue(bonusInput);
-      if (operation === "deposit" && (amountIsEmpty || numericAmount === 0) &&
-        numericBonus !== null && numericBonus >= 1 && hasValidInputPrecision(bonusInput)) {
-        amountInput.value = "1";
-        bonusInput.value = formatBalance(numericBonus - 1);
-        if (bonusPercentInput) bonusPercentInput.value = "";
-        numericAmount = numericInputValue(amountInput);
-        updateDepositSummary();
-      }
-      const amount = numericInputString(amountInput);
+      const bonusOnlyDeposit = operation === "deposit" &&
+        (amountIsEmpty || enteredAmount === 0) &&
+        numericBonus !== null && numericBonus >= 1 && hasValidInputPrecision(bonusInput);
+      const numericAmount = bonusOnlyDeposit ? 0 : enteredAmount;
+      const amount = bonusOnlyDeposit ? "1" : numericInputString(amountInput);
       const numericFields = [bonusInput, bonusPercentInput, loadAmountInput, recoveryPercentInput]
         .filter((input) => input?.value);
       const hasInvalidOptionalValue = numericFields.some((input) => {
         const value = numericInputValue(input);
         return value === null || value < 0 || !hasValidInputPrecision(input);
       });
-      if (numericAmount === null || numericAmount <= 0 || !hasValidInputPrecision(amountInput) ||
-        hasInvalidOptionalValue) {
+      const hasInvalidAmount = !bonusOnlyDeposit &&
+        (numericAmount === null || numericAmount <= 0 || !hasValidInputPrecision(amountInput));
+      if (hasInvalidAmount || hasInvalidOptionalValue) {
         const message = hasInvalidOptionalValue || numericAmount > 0
           ? "Los montos y porcentajes deben ser válidos, no negativos y tener hasta dos decimales."
           : "Ingresá un monto mayor a cero.";
@@ -11093,6 +11090,10 @@
       const bonus = bonusInput?.value && (numericInputValue(bonusInput) || 0) > 0
         ? { enabled: true, mode: "value", value: numericInputString(bonusInput) }
         : null;
+      const platformBonus = bonusOnlyDeposit && bonus
+        ? { ...bonus, value: normalizeNumericInput(formatBalance(numericBonus - 1)).value }
+        : bonus;
+      const amountValue = bonusOnlyDeposit ? 0 : numericAmount;
       const username = selectedPlatform === "multipanel"
         ? host.dataset.multipanelUsername
         : host.dataset.username;
@@ -11114,7 +11115,7 @@
         const shouldContinue = await confirmDisabledBonusDeposit(
           root,
           username,
-          numericAmount,
+          amountValue,
           bonusValue
         );
         confirm.disabled = false;
@@ -11131,10 +11132,15 @@
         try {
           const response = await chrome.runtime.sendMessage({
             type: "TRANSACTION_REQUEST",
-            data: { operation, nombre: username, monto: amount, bonus, platform: selectedPlatform }
+            data: {
+              operation,
+              nombre: username,
+              monto: amount,
+              bonus: platformBonus,
+              platform: selectedPlatform
+            }
           });
           if (!response?.ok) throw new Error(response?.error || "La API no confirmó la operación.");
-          const amountValue = numericAmount;
           let bonusClipboardWriteFailed = false;
           if (operation === "deposit" && activeBonusConfig?.copyBonus === true && bonusValue > 0) {
             try {
@@ -11158,7 +11164,8 @@
                 ? "recovered"
                 : advertisingDeposit
                   ? "publicity"
-                  : "granted"
+                  : "granted",
+              platformOrigin: selectedPlatform === "ganamos" ? 1 : 2
             }
             : null;
           let movementSaved = true;
@@ -11218,9 +11225,9 @@
             /HTTP\s*400|400|rejected|tempor|timeout|pendiente/i.test(exception.message || "");
           if (transientDepositFailure) {
             try {
-              await saveAgentMovement(openedAccountsKey, "deposit", numericAmount, selectedPlatform, {
+              await saveAgentMovement(openedAccountsKey, "deposit", amountValue + bonusValue, selectedPlatform, {
                 username,
-                transactionAmount: numericAmount,
+                transactionAmount: amountValue,
                 bonusAmount: bonusValue,
                 status: "pending-verification",
                 verification: { status: "pending", reason: exception.message || "Reintento programado." }

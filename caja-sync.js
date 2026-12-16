@@ -263,12 +263,15 @@
     }
   }
 
-  async function writeBonus(target, shift, { syncId, value, type }) {
+  async function writeBonus(target, shift, { syncId, value, type, platformOrigin }) {
     if (typeof syncId !== "string" || !/^[0-9a-f-]{36}$/i.test(syncId)) {
       throw new Error("La referencia de sincronización del bono no es válida.");
     }
     if (!["granted", "recovered", "publicity"].includes(type)) {
       throw new Error("El tipo de bono no es válido.");
+    }
+    if (platformOrigin != null && ![1, 2].includes(platformOrigin)) {
+      throw new Error("La plataforma de origen del bono no es válida.");
     }
     const amount = Number(value);
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -302,6 +305,7 @@
           valor: Math.round(amount * 100) / 100,
           recuperado: type === "recovered",
           es_publicidad: type === "publicity",
+          plataforma_origen: platformOrigin ?? null,
           notas: marker
         },
         prefer: "return=minimal"

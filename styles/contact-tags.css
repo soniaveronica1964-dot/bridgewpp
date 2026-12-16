@@ -21,9 +21,7 @@
 #pane-side [role="row"][data-extension-contact-tag~="bonus-disabled"],
 #pane-side [role="listitem"][data-extension-contact-tag~="bonus-disabled"],
 #pane-side [data-extension-bonus-disabled="true"] {
-  border: 2px solid #fadb14 !important;
-  border-radius: 8px !important;
-  box-sizing: border-box !important;
+  background-color: rgb(133 112 44 / 24%) !important;
 }
 
 #pane-side [data-testid="cell-frame-container"][data-extension-contact-tag~="blocked"],
@@ -58,6 +56,16 @@
 
 #pane-side [aria-selected="true"] [data-testid="cell-frame-container"][data-extension-contact-tag~="scammer"] {
   background-color: rgb(144 81 81 / 36%) !important;
+}
+
+#pane-side [data-extension-contact-tag~="bonus-disabled"]:hover,
+#pane-side [data-extension-contact-tag~="bonus-disabled"][data-extension-contact-active="true"],
+#pane-side [data-extension-contact-tag~="bonus-disabled"]:is([aria-selected="true"], [aria-current="true"], .selected) {
+  background-color: rgb(151 128 50 / 36%) !important;
+}
+
+#pane-side [aria-selected="true"] [data-testid="cell-frame-container"][data-extension-contact-tag~="bonus-disabled"] {
+  background-color: rgb(151 128 50 / 36%) !important;
 }
 
 #pane-side [data-extension-contact-tag~="high-depositor-and-scammer"]:hover,
