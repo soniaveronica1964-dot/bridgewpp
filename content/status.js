@@ -17,6 +17,8 @@
   const sleep = (delay) => new Promise((resolve) => window.setTimeout(resolve, delay));
   let statusPageVisibilityScheduled = false;
   let statusUpdateInProgress = false;
+  let activeStatusOperationController = null;
+  let activeStatusOperationId = null;
   let latestStatusUploadedAt = null;
   let statusTimestampInitialized = false;
   let statusListWasVisible = false;
@@ -53,6 +55,22 @@
       element.textContent
     ].find((value) => typeof value === "string" && value.trim())
       ?.replace(/\s+/g, " ").trim() || "";
+  }
+
+  function throwIfStatusOperationCancelled() {
+    if (!activeStatusOperationController?.signal.aborted) return;
+    const error = new Error("La operación fue cancelada por el usuario.");
+    error.name = "AbortError";
+    throw error;
+  }
+
+  async function waitForStatusOperationDelay(delay) {
+    const deadline = Date.now() + delay;
+    while (Date.now() < deadline) {
+      throwIfStatusOperationCancelled();
+      await sleep(Math.min(100, deadline - Date.now()));
+    }
+    throwIfStatusOperationCancelled();
   }
 
   function isValidBase64(value) {
@@ -610,8 +628,9 @@
 
     for (let attempt = 0; attempt < 8; attempt += 1) {
       let button = getTarget();
+      throwIfStatusOperationCancelled();
       if (!button || !button.isConnected || !isVisible(button)) {
-        await sleep(250 + attempt * 250);
+        await waitForStatusOperationDelay(250 + attempt * 250);
         button = getTarget();
       }
       if (!button || !button.isConnected || !isVisible(button)) {
@@ -628,6 +647,7 @@
       }
       const restoreOverlays = hideExtensionOverlays();
       try {
+        throwIfStatusOperationCancelled();
         const rect = button.getBoundingClientRect();
         const visibleRect = {
           left: Math.max(0, rect.left),
@@ -650,6 +670,7 @@
         }));
         const point = samples.find(({ target }) => target && button.contains(target));
         if (point) {
+          throwIfStatusOperationCancelled();
           const response = await chrome.runtime.sendMessage({
             type: "STATUS_UPDATE_DEBUGGER_CLICK",
             x: point.x,
@@ -658,13 +679,14 @@
           if (!response?.ok) {
             throw new Error(response?.error || "Chrome no pudo hacer clic en el control de WhatsApp.");
           }
+          throwIfStatusOperationCancelled();
           return;
         }
         lastBlocker = samples.find(({ target }) => target)?.target || null;
       } finally {
         restoreOverlays();
       }
-      await sleep(250 + attempt * 250);
+      await waitForStatusOperationDelay(250 + attempt * 250);
     }
 
     const blockerName = lastBlocker
@@ -683,37 +705,48 @@
     }
   }
 
-  async function closeStatusViewerIfOpen() {
+  async function closeStatusViewerIfOpen(timeoutMs = 60_000) {
     if (!findVisibleStatusGroup()) return;
     await pressWhatsAppEscape();
     await waitFor(
       () => !findVisibleStatusGroup(),
-      "el cierre del visor de estados"
+      "el cierre del visor de estados",
+      timeoutMs
     );
   }
 
-  async function waitFor(getter, description, timeoutMs = 60_000) {
+  async function waitForValue(getter, timeoutMs) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      throwIfStatusOperationCancelled();
       const value = getter();
       if (value) return value;
-      await sleep(150);
+      await waitForStatusOperationDelay(Math.min(150, deadline - Date.now()));
     }
-    throw new Error(`No apareció ${description} en WhatsApp Web.`);
+    throwIfStatusOperationCancelled();
+    return null;
   }
 
-  async function ensureStatusPage() {
+  async function waitFor(getter, description, timeoutMs = 60_000) {
+    const value = await waitForValue(getter, timeoutMs);
+    if (value) return value;
+    const error = new Error(`No apareció ${description} en WhatsApp Web.`);
+    error.name = "StatusWaitTimeoutError";
+    throw error;
+  }
+
+  async function ensureStatusPage(timeoutMs = 60_000) {
     if (findVisibleStatusHeader()) return;
     await waitFor(
       () => findButton(/^Estados$/i),
       "la pestaña Estados",
-      60_000
+      timeoutMs
     );
     await clickWhatsAppControl(() => findButton(/^Estados$/i));
     await waitFor(
       findVisibleStatusHeader,
       "la lista de estados propios",
-      60_000
+      timeoutMs
     );
   }
 
@@ -810,13 +843,14 @@
     }
   }
 
-  async function openOwnStatusViewer(pauseStatus = true) {
+  async function openOwnStatusViewer(pauseStatus = true, timeoutMs = 60_000) {
     await closeStatusViewerIfOpen();
-    await ensureStatusPage();
+    await ensureStatusPage(timeoutMs);
     const header = await waitFor(
       () => [...document.querySelectorAll('button[data-testid="status-header"]')]
         .find(isVisible) || null,
-      "el encabezado de Mi estado"
+      "el encabezado de Mi estado",
+      timeoutMs
     );
     if (!/Mi estado/i.test(getLabel(header))) {
       throw new Error("No se pudo confirmar que la lista corresponde a Mi estado.");
@@ -828,7 +862,7 @@
     const group = await waitFor(
       findVisibleStatusGroup,
       "el visor de Mi estado",
-      60_000
+      timeoutMs
     );
     if (pauseStatus) await pauseCurrentStatus(group);
     return group;
@@ -870,6 +904,7 @@
       }, "la pausa del estado", 2_000);
       return true;
     } catch (error) {
+      if (error.name === "AbortError") throw error;
       console.warn(
         "[Ganamos balance extension] No se pudo confirmar la pausa del estado; se continuará con la eliminación.",
         error
@@ -884,10 +919,12 @@
   }
 
   async function runStatusStage(name, operation, onStage) {
+    throwIfStatusOperationCancelled();
     onStage?.(name);
     try {
       return await operation();
     } catch (error) {
+      if (error.name === "AbortError") throw error;
       throw new Error(`${name}: ${error.message || "falló sin un detalle adicional."}`);
     }
   }
@@ -908,6 +945,58 @@
     if (thumbnail) return "present";
     if (emptyPrompt) return "empty";
     return "unknown";
+  }
+
+  async function waitForStatusDeletion(previousTotal) {
+    let emptyHeaderObservedAt = null;
+    while (true) {
+      const observedCount = await waitForValue(() => {
+        const updatedCount = parseStatusCount(findVisibleStatusGroup());
+        return updatedCount && updatedCount.total < previousTotal
+          ? updatedCount.total
+          : null;
+      }, 5_000);
+      if (observedCount !== null) return observedCount;
+
+      try {
+        await closeStatusViewerIfOpen(5_000);
+        await ensureStatusPage(5_000);
+      } catch (error) {
+        if (error.name !== "StatusWaitTimeoutError") throw error;
+        await waitForStatusOperationDelay(5_000);
+        continue;
+      }
+      const presence = await waitForValue(() => {
+        const current = getOwnStatusPresence();
+        if (current === "empty" || current === "present") {
+          emptyHeaderObservedAt = null;
+          return current;
+        }
+        if (!findOwnStatusHeader() || findOwnStatusThumbnail() ||
+          findVisibleStatusGroup()) {
+          emptyHeaderObservedAt = null;
+          return null;
+        }
+        if (emptyHeaderObservedAt === null) emptyHeaderObservedAt = Date.now();
+        return Date.now() - emptyHeaderObservedAt >= 3_000 ? "empty" : null;
+      }, 5_000);
+      if (presence === "empty") return 0;
+      if (presence === "present") {
+        let group;
+        try {
+          group = await openOwnStatusViewer(false, 5_000);
+        } catch (error) {
+          if (error.name !== "StatusWaitTimeoutError") throw error;
+          await waitForStatusOperationDelay(5_000);
+          continue;
+        }
+        const updatedCount = parseStatusCount(group);
+        if (updatedCount && updatedCount.total < previousTotal) {
+          return updatedCount.total;
+        }
+      }
+      await waitForStatusOperationDelay(5_000);
+    }
   }
 
   async function deleteLatestOwnStatus(onDeleteIntent) {
@@ -990,36 +1079,7 @@
       () => !isVisible(confirmation.popup),
       "el cierre de la confirmación de eliminación"
     );
-
-    const deletionState = await waitFor(() => {
-      const currentGroup = findVisibleStatusGroup();
-      const updatedCount = parseStatusCount(currentGroup);
-      if (updatedCount && updatedCount.total < previousTotal) {
-        return { type: "remaining-statuses", total: updatedCount.total };
-      }
-      if (!currentGroup) return { type: "viewer-closed" };
-      return null;
-    }, "la verificación de que WhatsApp eliminó el estado", 60_000);
-
-    if (deletionState.type === "remaining-statuses") return deletionState.total;
-    await ensureStatusPage();
-    const statusPresence = await waitFor(() => {
-      const presence = getOwnStatusPresence();
-      return presence === "unknown" ? null : presence;
-    }, "la lista actualizada de Mi estado", 30_000);
-    if (statusPresence === "empty") return 0;
-
-    group = await openOwnStatusViewer(false);
-    const updatedGroup = await waitFor(() => {
-      const currentGroup = findVisibleStatusGroup();
-      const currentCount = parseStatusCount(currentGroup);
-      return currentCount && currentCount.total < previousTotal ? currentGroup : null;
-    }, "la reducción de la cantidad de estados después de eliminar el más reciente", 30_000);
-    const updatedCount = parseStatusCount(updatedGroup);
-    if (!updatedCount || updatedCount.total >= previousTotal) {
-      throw new Error("WhatsApp cerró el visor, pero no se confirmó la eliminación del estado más reciente.");
-    }
-    return updatedCount.total;
+    return waitForStatusDeletion(previousTotal);
   }
 
   async function openPhotoStatusPicker(file) {
@@ -1194,11 +1254,22 @@
     });
   }
 
-  async function getCurrentStatusCount() {
+  async function getCurrentStatusCount(allowEmptyOwnHeader = false) {
     await ensureStatusPage();
+    let emptyHeaderObservedAt = null;
     const presence = await waitFor(() => {
       const current = getOwnStatusPresence();
-      return current === "unknown" ? null : current;
+      if (current !== "unknown") {
+        emptyHeaderObservedAt = null;
+        return current;
+      }
+      if (!allowEmptyOwnHeader || !findOwnStatusHeader() ||
+        findOwnStatusThumbnail() || findVisibleStatusGroup()) {
+        emptyHeaderObservedAt = null;
+        return null;
+      }
+      if (emptyHeaderObservedAt === null) emptyHeaderObservedAt = Date.now();
+      return Date.now() - emptyHeaderObservedAt >= 5_000 ? "empty" : null;
     }, "la lista de estados propios", 30_000);
     if (presence === "empty") return 0;
 
@@ -1215,11 +1286,13 @@
   }
 
   async function runStatusOperation(action, file, onStage) {
+    throwIfStatusOperationCancelled();
     if (!["delete", "upload", "replace"].includes(action) ||
       action !== "delete" && !(file instanceof File)) {
       throw new Error("La operación de estado solicitada no es válida.");
     }
     const fingerprint = await getStatusUpdateFingerprint(action, file);
+    throwIfStatusOperationCancelled();
     const legacyFingerprint = action === "replace"
       ? await getLegacyStatusUpdateFingerprint(file)
       : null;
@@ -1247,7 +1320,9 @@
     try {
       await runStatusStage("Abriendo Estados", ensureStatusPage, onStage);
       if (recovery?.phase === "deleting") {
-        const currentCount = await getCurrentStatusCount();
+        const currentCount = await getCurrentStatusCount(
+          recovery.previousStatusCount === 1
+        );
         if (currentCount >= recovery.previousStatusCount) {
           throw new Error(
             "La operación anterior se interrumpió durante la eliminación y no se pudo confirmar. Revisá Mi estado antes de volver a intentarlo; no se repetirá el borrado automáticamente."
@@ -1266,7 +1341,7 @@
         }
       }
       if (!operationRecovered && action !== "delete" &&
-        (recovery?.phase === "deleted" || recovery?.phase === "publishing")) {
+        recovery?.phase === "publishing") {
         const currentCount = await getCurrentStatusCount();
         if (recovery.phase === "publishing" &&
           currentCount > recovery.previousStatusCount) {
@@ -1282,14 +1357,17 @@
       }
 
       if (!operationRecovered) {
-        const statusPresence = await runStatusStage(
-          "Verificando el estado propio",
-          () => waitFor(() => {
-            const presence = getOwnStatusPresence();
-            return presence === "unknown" ? null : presence;
-          }, "la miniatura de Mi estado o el aviso de que todavía no hay actualizaciones", 30_000),
-          onStage
-        );
+        const statusPresence = recovery?.phase === "deleted" ||
+          recovery?.phase === "publishing"
+          ? recovery.previousStatusCount === 0 ? "empty" : "present"
+          : await runStatusStage(
+            "Verificando el estado propio",
+            () => waitFor(() => {
+              const presence = getOwnStatusPresence();
+              return presence === "unknown" ? null : presence;
+            }, "la miniatura de Mi estado o el aviso de que todavía no hay actualizaciones", 30_000),
+            onStage
+          );
         if (action === "delete") {
           if (statusPresence === "present") {
             await runStatusStage(
@@ -1327,6 +1405,7 @@
           } else if (statusPresence === "present") {
             previousStatusCount = await getCurrentStatusCount();
           }
+          throwIfStatusOperationCancelled();
           if (recovery?.phase === "starting") {
             recovery = {
               fingerprint,
@@ -1341,6 +1420,7 @@
             previousStatusCount
           };
           await saveStatusUpdateRecovery(recovery);
+          throwIfStatusOperationCancelled();
           await runStatusStage(
             "Publicando y verificando la imagen",
             () => publishStatusImage(file, previousStatusCount),
@@ -1393,7 +1473,8 @@
     return {
       ok: true,
       ...(operationRecovered ? { recovered: true } : {}),
-      ...(navigationWarning ? { navigationWarning } : {})
+      ...(navigationWarning ? { navigationWarning } : {}),
+      ...(stopError ? { debuggerWarning: stopError.message } : {})
     };
   }
 
@@ -1545,7 +1626,21 @@
         Array.isArray(current.outcomes) ? { outcomes: current.outcomes } : {})
     };
     await stateStorage.set({ activeBonusConfig: nextConfig });
-    return `Bono activo actualizado a partir del archivo: ${filename}.`;
+    try {
+      const published = await chrome.runtime.sendMessage({
+        type: "BRIDGE_BONUS_CONFIG_PUBLISH"
+      });
+      if (!published?.ok) {
+        throw new Error(published?.error || "El puente no confirmó la configuración.");
+      }
+    } catch (error) {
+      console.error(
+        "[Ganamos balance extension] El bono activo se guardó localmente, pero no se pudo confirmar su sincronización con el puente.",
+        error
+      );
+      return `Bono activo actualizado localmente desde el archivo: ${filename}. No se pudo confirmar la sincronización con el puente: ${error.message || "error de comunicación."}`;
+    }
+    return `Bono activo actualizado y enviado al puente desde el archivo: ${filename}.`;
   }
 
   function fileToBase64(file) {
@@ -1567,12 +1662,16 @@
     });
   }
 
-  async function collectSecondaryResults(id, targets, onUpdate) {
+  async function collectSecondaryResults(id, targets, onUpdate, signal) {
     const pending = new Set(targets);
     const results = [];
-    const deadline = Date.now() + 10 * 60_000;
+    let cancellationDeadline = null;
     let firstCheck = true;
-    while ((firstCheck || pending.size) && Date.now() < deadline) {
+    while (firstCheck || pending.size) {
+      if (signal?.aborted && cancellationDeadline === null) {
+        cancellationDeadline = Date.now() + 10_000;
+      }
+      if (cancellationDeadline !== null && Date.now() >= cancellationDeadline) break;
       firstCheck = false;
       const response = await chrome.runtime.sendMessage({
         type: "BRIDGE_STATUS_UPDATE_RESULTS_GET",
@@ -1619,10 +1718,16 @@
       .recycle-icon { display: block; width: 1em; height: 1em; font-family: "Segoe UI Symbol", "Arial Unicode MS", sans-serif; font-size: 27px; font-weight: 400; line-height: 1; text-align: center; transform: translate(-0.02em, -0.04em); }
       .status-popup { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 16px; background: #070c0ddb; backdrop-filter: blur(1px); pointer-events: auto; }
       .status-popup[hidden] { display: none; }
-      .run-progress { position: fixed; top: 12px; left: 50%; z-index: 2147483647; display: none; align-items: flex-start; justify-content: space-between; gap: 12px; box-sizing: border-box; width: min(560px, calc(100vw - 24px)); padding: 10px 14px; transform: translateX(-50%); border: 1px solid #167356; border-radius: 8px; color: #e7edef; background: #1d2929f2; box-shadow: 0 5px 18px #0008; font-size: 13px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .run-progress { position: fixed; top: auto; right: auto; bottom: 12px; left: 12px; z-index: 2147483647; display: none; align-items: flex-start; justify-content: space-between; gap: 8px; box-sizing: border-box; width: min(560px, calc(50vw - 18px)); max-height: min(40vh, 320px); overflow-y: auto; padding: 10px 12px; border: 1px solid #167356; border-radius: 8px; color: #e7edef; background: #1d2929f2; box-shadow: 0 5px 18px #0008; font-size: 13px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: auto; }
       .run-progress[data-visible="true"] { display: flex; }
       .run-progress-text { flex: 1 1 auto; min-width: 0; }
-      .close-progress { flex: 0 0 auto; min-width: 0; min-height: 28px; padding: 2px 8px; color: #aab6b5; border-color: #465453; background: #273332; font-size: 12px; }
+      .progress-actions { display: flex; flex: 0 0 auto; gap: 5px; }
+      .progress-actions button { min-width: 0; min-height: 28px; padding: 2px 8px; font-size: 12px; }
+      .close-progress { color: #aab6b5; border-color: #465453; background: #273332; }
+      .cancel-progress { color: #ffdada; border-color: #944949; background: #592f32; }
+      .cancel-progress:hover:not(:disabled) { background: #73393c; }
+      .collapsed-progress { position: fixed; bottom: 12px; left: 12px; z-index: 2147483647; min-width: 72px; min-height: 30px; padding: 3px 9px; border-color: #167356; color: #d7f4e9; background: #1d2929f2; font-size: 11px; pointer-events: auto; }
+      .collapsed-progress[hidden] { display: none; }
       .panel { display: grid; gap: 12px; box-sizing: border-box; width: min(500px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; padding: 22px 24px; border: 1px solid #167356; border-radius: 12px; color: #e2e8e7; background: #1d2929; box-shadow: 0 18px 55px #0009; font-size: 14px; line-height: 1.45; }
       .title { margin: 0 0 5px; color: #e7edef; font-size: 20px; font-weight: 600; letter-spacing: 0; }
       .hint { margin: 0 0 3px; color: #aab6b5; font-size: 13px; }
@@ -1680,14 +1785,63 @@
     const closeProgressButton = document.createElement("button");
     closeProgressButton.type = "button";
     closeProgressButton.className = "close-progress";
-    closeProgressButton.textContent = "Cerrar";
-    closeProgressButton.setAttribute("aria-label", "Cerrar mensaje de progreso");
-    closeProgressButton.title = "Oculta el mensaje; la operación continúa.";
-    runProgress.append(runProgressText, closeProgressButton);
-    let progressDismissed = false;
+    closeProgressButton.textContent = "Minimizar";
+    closeProgressButton.setAttribute("aria-label", "Minimizar el progreso");
+    closeProgressButton.title = "Deja un acceso pequeño para volver a abrir el progreso.";
+    const cancelProgressButton = document.createElement("button");
+    cancelProgressButton.type = "button";
+    cancelProgressButton.className = "cancel-progress";
+    cancelProgressButton.textContent = "Cancelar";
+    cancelProgressButton.title = "Cancela la operación en curso en todos los perfiles.";
+    const progressActions = document.createElement("div");
+    progressActions.className = "progress-actions";
+    progressActions.append(closeProgressButton, cancelProgressButton);
+    runProgress.append(runProgressText, progressActions);
+    const collapsedProgressButton = document.createElement("button");
+    collapsedProgressButton.type = "button";
+    collapsedProgressButton.className = "collapsed-progress";
+    collapsedProgressButton.textContent = "Progreso";
+    collapsedProgressButton.title = "Volver a abrir el progreso de la operación.";
+    collapsedProgressButton.hidden = true;
+    let progressCollapsed = false;
+    let cancellationWarning = null;
     closeProgressButton.addEventListener("click", () => {
-      progressDismissed = true;
+      progressCollapsed = true;
       runProgress.dataset.visible = "false";
+      collapsedProgressButton.hidden = false;
+    });
+    collapsedProgressButton.addEventListener("click", () => {
+      progressCollapsed = false;
+      collapsedProgressButton.hidden = true;
+      runProgress.dataset.visible = "true";
+    });
+    cancelProgressButton.addEventListener("click", async () => {
+      const operationId = activeStatusOperationId;
+      if (!operationId || cancelProgressButton.disabled) return;
+      activeStatusOperationController?.abort();
+      cancelProgressButton.disabled = true;
+      cancelProgressButton.textContent = "Cancelando…";
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: "BRIDGE_STATUS_UPDATE_CANCEL",
+          operationId
+        });
+        if (!response?.ok || response.cancelled !== true) {
+          throw new Error(response?.error || "El puente no confirmó la cancelación.");
+        }
+        if (activeStatusOperationId !== operationId) return;
+        runProgressText.textContent += "\nCancelación enviada a los perfiles conectados.";
+      } catch (error) {
+        console.error("[Ganamos balance extension] No se pudo propagar la cancelación del cambio de estado.", error);
+        cancellationWarning = error.message || "error de comunicación.";
+        if (activeStatusOperationId !== operationId) {
+          status.textContent += `\nNo se pudo confirmar la cancelación en los perfiles secundarios: ${cancellationWarning}`;
+          return;
+        }
+        runProgressText.textContent += `\nNo se pudo confirmar la cancelación en los perfiles secundarios: ${cancellationWarning}`;
+        cancelProgressButton.disabled = false;
+        cancelProgressButton.textContent = "Reintentar";
+      }
     });
     const panel = document.createElement("section");
     panel.className = "panel";
@@ -1960,7 +2114,7 @@
       popup.hidden = true;
       const updateProgress = (text) => {
         runProgressText.textContent = text;
-        if (!progressDismissed) runProgress.dataset.visible = "true";
+        if (!progressCollapsed) runProgress.dataset.visible = "true";
       };
       const actionLabel = action === "delete"
         ? "Borrando el estado"
@@ -1968,10 +2122,22 @@
           ? "Subiendo el estado"
           : "Borrando y subiendo el estado";
       let localProgress = "Preparando perfiles conectados…";
-      progressDismissed = false;
+      const passSummaries = [];
+      let allProfilesSucceeded = true;
+      let successfulProfileCount = 0;
+      const operationId = crypto.randomUUID();
+      const operationController = new AbortController();
+      cancellationWarning = null;
+      progressCollapsed = false;
+      collapsedProgressButton.hidden = true;
       updateProgress(localProgress);
+      activeStatusOperationId = operationId;
+      activeStatusOperationController = operationController;
+      cancelProgressButton.disabled = false;
+      cancelProgressButton.textContent = "Cancelar";
       try {
         const image = file ? await fileToBase64(file) : undefined;
+        throwIfStatusOperationCancelled();
         const collator = new Intl.Collator("es", {
           numeric: true,
           sensitivity: "base"
@@ -1989,8 +2155,8 @@
           activeProfiles.slice(0, midpoint),
           activeProfiles.slice(midpoint)
         ].filter((profiles) => profiles.length);
-        const passSummaries = [];
         if (!activeProfiles.length) {
+          allProfilesSucceeded = false;
           passSummaries.push("No hay perfiles incluidos para cambiar el estado.");
         }
 
@@ -2011,17 +2177,20 @@
               receipt = await chrome.runtime.sendMessage({
                 type: "BRIDGE_STATUS_UPDATE_PUBLISH",
                 id,
+                operationId,
                 action,
                 targetProfileIds: secondaryProfileIds,
                 ...(image ? { image } : {})
               });
             } catch (error) {
+              allProfilesSucceeded = false;
               passSummaries.push(
                 `${passLabel}: no se pudo iniciar en los perfiles secundarios (${error.message || "error de comunicación."}).`
               );
               break;
             }
             if (!receipt?.ok || receipt.action !== action || !Array.isArray(receipt.targets)) {
+              allProfilesSucceeded = false;
               passSummaries.push(
                 `${passLabel}: no se pudo confirmar con el puente (${receipt?.error || "confirmación no válida"}).`
               );
@@ -2037,17 +2206,21 @@
                 localProgress = `${passLabel} — Perfil principal: ${stage}.`;
                 updateProgress(localProgress);
               }).then((result) => ({
+                ok: !result.debuggerWarning,
                 text: `Perfil principal: ${action === "delete"
                   ? "estado borrado"
                   : action === "upload"
                     ? "estado subido"
                     : "estado reemplazado"}.${result.navigationWarning
                   ? `\nNo se pudo volver a Chats: ${result.navigationWarning}`
-                  : ""}`
+                    : ""}${result.debuggerWarning
+                    ? `\nAviso: no se pudo cerrar el debugger de Chrome: ${result.debuggerWarning}`
+                    : ""}`
               }), (error) => ({
+                ok: false,
                 text: `Perfil principal: error: ${error.message || "no se pudo cambiar el estado."}`
               }))
-            : Promise.resolve({ text: "" });
+            : Promise.resolve({ ok: true, text: "" });
           const secondaryPromise = id
             ? collectSecondaryResults(id, targets, (results, pendingCount) => {
                 const succeeded = results.filter((result) => result.ok).length;
@@ -2056,20 +2229,27 @@
                 updateProgress(
                   `${localProgress}\n${passLabel} — Secundarios: ${succeeded} ${verb}, ${failed.length} con error, ${pendingCount} pendientes.`
                 );
-              }).then((summary) => ({ summary }), (error) => ({ error }))
+              }, operationController.signal)
+              .then((summary) => ({ summary }), (error) => ({ error }))
             : Promise.resolve(null);
           const [localResult, secondaryResult] = await Promise.all([
             localPromise,
             secondaryPromise
           ]);
+          if (localProfileIncluded) {
+            if (localResult.ok) successfulProfileCount += 1;
+            else allProfilesSucceeded = false;
+          }
           let passSummary = localResult.text;
           if (secondaryResult?.error) {
+            allProfilesSucceeded = false;
             passSummary += `${passSummary ? "\n" : ""}${passLabel} — No se pudieron obtener los resultados secundarios: ${secondaryResult.error.message || "error de comunicación."}`;
             passSummaries.push(passSummary);
             break;
           } else if (secondaryResult?.summary) {
             const { summary } = secondaryResult;
             const succeeded = summary.results.filter((result) => result.ok).length;
+            successfulProfileCount += succeeded;
             const failures = summary.results
               .filter((result) => !result.ok)
               .map((result) =>
@@ -2078,11 +2258,19 @@
               failures.push(...summary.pending.map((profileId) =>
                 `Perfil ${profileId.slice(0, 8)}: no respondió a tiempo`));
             }
+            if (targets.length !== secondaryProfileIds.length) {
+              failures.push("El puente no confirmó todos los perfiles secundarios incluidos.");
+            }
+            if (failures.length || summary.results.length !== targets.length) {
+              allProfilesSucceeded = false;
+            }
             const verb = action === "delete" ? "borrados" : "publicados";
             passSummary += `${passSummary ? "\n" : ""}${passLabel} — Secundarios: ${succeeded} ${verb}, ${failures.length} con error.${failures.length ? `\n${failures.join("\n")}` : ""}`;
           }
           passSummaries.push(passSummary || `${passLabel}: terminado.`);
+          throwIfStatusOperationCancelled();
         }
+        throwIfStatusOperationCancelled();
         if (primaryProfile && excludedProfileIds.includes(primaryProfile.profileId)) {
           passSummaries.unshift(
             `Perfil principal: excluido; no se ${action === "delete" ? "borró" : "publicó"} el estado.`
@@ -2090,24 +2278,38 @@
         }
         status.textContent = passSummaries.join("\n");
       } catch (error) {
-        status.textContent = `No se pudo iniciar la operación (${actionLabel.toLowerCase()}): ${error.message || "error desconocido."}`;
+        const summary = passSummaries.join("\n");
+        status.textContent = operationController.signal.aborted ||
+          error.name === "AbortError"
+          ? `${summary ? `${summary}\n` : ""}Operación cancelada. Los cambios que ya terminaron en algún perfil no se revierten; no se iniciarán las pasadas pendientes.${cancellationWarning
+            ? `\nAviso: no se pudo confirmar la cancelación en los perfiles secundarios (${cancellationWarning}).`
+            : ""}`
+          : `No se pudo iniciar la operación (${actionLabel.toLowerCase()}): ${error.message || "error desconocido."}`;
       } finally {
-        if (file && action !== "delete") {
-          try {
-            const bonusUpdate = await updateActiveBonusFromFilename(file.name);
-            status.textContent += `\n${bonusUpdate}`;
-          } catch (error) {
-            console.error(
-              "[Ganamos balance extension] No se pudo actualizar el bono activo desde el nombre de la imagen.",
-              error
-            );
-            status.textContent += `\nNo se pudo actualizar el bono activo: ${error.message || "error desconocido."}`;
+        if (file && action !== "delete" &&
+          !operationController.signal.aborted) {
+          if (allProfilesSucceeded && successfulProfileCount > 0) {
+            try {
+              const bonusUpdate = await updateActiveBonusFromFilename(file.name);
+              status.textContent += `\n${bonusUpdate}`;
+            } catch (error) {
+              console.error(
+                "[Ganamos balance extension] No se pudo actualizar el bono activo desde el nombre de la imagen.",
+                error
+              );
+              status.textContent += `\nNo se pudo actualizar el bono activo: ${error.message || "error desconocido."}`;
+            }
+          } else {
+            status.textContent += "\nEl bono activo no se actualizó porque el cambio no se confirmó en todos los perfiles incluidos.";
           }
         }
         runProgress.dataset.visible = "false";
-        progressDismissed = false;
+        collapsedProgressButton.hidden = true;
+        progressCollapsed = false;
         popup.hidden = false;
         statusUpdateInProgress = false;
+        activeStatusOperationController = null;
+        activeStatusOperationId = null;
         selectedFile = null;
         input.value = "";
         updateActionButtons();
@@ -2124,7 +2326,7 @@
     actions.append(deleteButton, uploadButton, replaceButton, closeButton);
     panel.append(title, hint, input, detection, exceptions, status, actions);
     popup.append(panel);
-    shadow.append(style, openButton, popup, runProgress);
+    shadow.append(style, openButton, popup, runProgress, collapsedProgressButton);
     document.documentElement.append(host);
     scheduleStatusPageVisibilityUpdate();
   }
@@ -2177,28 +2379,63 @@
   scheduleStatusPageVisibilityUpdate();
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "STATUS_UPDATE_LOCAL_CANCEL") {
+      if (sender.id !== chrome.runtime.id ||
+        typeof message.operationId !== "string" ||
+        message.operationId !== activeStatusOperationId) {
+        sendResponse({ ok: false, error: "No hay una operación activa coincidente para cancelar." });
+        return;
+      }
+      activeStatusOperationController?.abort();
+      sendResponse({ ok: true, cancelled: true });
+      return;
+    }
     if (message?.type !== "STATUS_UPDATE_LOCAL_EXECUTE") return;
     if (sender.id !== chrome.runtime.id) {
       sendResponse({ ok: false, error: "Origen no autorizado para cambiar el estado." });
       return;
     }
     const action = message.action ?? "replace";
+    if (typeof message.operationId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(message.operationId) ||
+      activeStatusOperationController) {
+      sendResponse({ ok: false, error: "La operación de estado no es válida o ya hay otra activa." });
+      return;
+    }
     if (!["delete", "upload", "replace"].includes(action) ||
       action === "delete" && message.image !== undefined ||
       action !== "delete" && typeof message.image !== "string") {
       sendResponse({ ok: false, error: "La operación de estado recibida no es válida." });
       return;
     }
+    const operationController = new AbortController();
+    activeStatusOperationController = operationController;
+    activeStatusOperationId = message.operationId;
+    statusUpdateInProgress = true;
     const filePromise = action === "delete"
       ? Promise.resolve(null)
       : makeStatusImageFile(message.image);
     filePromise
-      .then((file) => runStatusOperation(action, file))
-      .then(sendResponse)
+      .then((file) => {
+        throwIfStatusOperationCancelled();
+        return runStatusOperation(action, file);
+      })
+      .then((result) => sendResponse({
+        ...result,
+        ok: result?.ok === true && !result.debuggerWarning
+      }))
       .catch((error) => sendResponse({
         ok: false,
         error: error.message || "No se pudo cambiar el estado en este perfil."
-      }));
+      }))
+      .finally(() => {
+        if (activeStatusOperationController === operationController) {
+          activeStatusOperationController = null;
+          activeStatusOperationId = null;
+          statusUpdateInProgress = false;
+        }
+      });
     return true;
   });
 

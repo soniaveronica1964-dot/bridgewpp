@@ -764,11 +764,89 @@ test("HTTPS migration imports preserve private and shared data atomically", {
         depositType: "advertising"
       }
     };
+    const movedAdvertisingAt = advertisingTimestamp + 10 * 86_400_000;
+    const movedAdvertisingKey = `agentMovement:${movedAdvertisingAt}:moved-ad`;
+    const movedAdvertisingTransferId = crypto.randomUUID();
+    advertisingMovements[movedAdvertisingKey] = {
+      contactKey: "advertising-move-customer",
+      operation: "deposit",
+      amount: 65,
+      transactionAmount: 50,
+      bonusAmount: 15,
+      platform: "ganamos",
+      timestamp: movedAdvertisingAt,
+      depositType: "advertising"
+    };
+    advertisingMovements[`agentMovement:${movedAdvertisingAt + 1}:move-ad-exchange`] = {
+      contactKey: "advertising-move-customer",
+      operation: "exchange",
+      amount: 65,
+      platform: "ganamos",
+      fromPlatform: "ganamos",
+      toPlatform: "multipanel",
+      timestamp: movedAdvertisingAt + 1,
+      status: "complete",
+      transferId: movedAdvertisingTransferId,
+      transferType: "last-deposit",
+      sourceMovementKey: movedAdvertisingKey,
+      transferState: "complete"
+    };
+    advertisingMovements[`agentMovement:${movedAdvertisingAt + 2}:moved-ad-destination`] = {
+      contactKey: "advertising-move-customer",
+      operation: "deposit",
+      amount: 65,
+      transactionAmount: 50,
+      bonusAmount: 15,
+      platform: "multipanel",
+      timestamp: movedAdvertisingAt + 2,
+      status: "confirmed",
+      transferId: movedAdvertisingTransferId,
+      transferType: "last-deposit",
+      sourceMovementKey: movedAdvertisingKey
+    };
     const advertisingWrite = await request(port, "POST", "/v1/state", {
       changes: advertisingMovements,
       removes: []
     }, main.credential, extensionId);
     assert.equal(advertisingWrite.status, 200, JSON.stringify(advertisingWrite.body));
+    const movedAdvertisingHistory = await request(
+      port,
+      "GET",
+      `/v1/movements?${new URLSearchParams({
+        contactKey: "advertising-move-customer",
+        operation: "deposit"
+      })}`,
+      undefined,
+      main.credential,
+      extensionId
+    );
+    assert.equal(movedAdvertisingHistory.status, 200, JSON.stringify(movedAdvertisingHistory.body));
+    assert.equal(movedAdvertisingHistory.body.movements.length, 2);
+    const cancelledAdvertisingMovement = movedAdvertisingHistory.body.movements.find((movement) =>
+      movement.recordKey === movedAdvertisingKey);
+    assert.equal(cancelledAdvertisingMovement.status, "cancelled");
+    assert.equal(cancelledAdvertisingMovement.cancelledToPlatform, "multipanel");
+    const duplicateMove = await request(port, "POST", "/v1/state", {
+      changes: {
+        "agentMovement:1760000000002:duplicate-moved-ad": {
+          contactKey: "advertising-move-customer",
+          operation: "exchange",
+          amount: 65,
+          platform: "ganamos",
+          fromPlatform: "ganamos",
+          toPlatform: "multipanel",
+          timestamp: movedAdvertisingAt + 3,
+          status: "processing",
+          transferId: crypto.randomUUID(),
+          transferType: "last-deposit",
+          sourceMovementKey: movedAdvertisingKey,
+          transferState: "processing"
+        }
+      },
+      removes: []
+    }, main.credential, extensionId);
+    assert.equal(duplicateMove.status, 409);
+    assert.equal(duplicateMove.body.code, "movement_transfer_in_progress");
     const advertisingStatsWithoutPeriod = await request(
       port,
       "GET",

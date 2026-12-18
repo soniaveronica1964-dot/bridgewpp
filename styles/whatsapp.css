@@ -2543,6 +2543,35 @@
   padding: 0 4px;
 }
 
+.exchange-last-load-option {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 2px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #344746;
+}
+
+.exchange-last-load-button {
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.exchange-manual-section {
+  display: grid;
+  gap: 0;
+}
+
+.exchange-last-load-preview {
+  margin: 0;
+  color: #e2c878;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .amount-shortcuts {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -2698,6 +2727,17 @@ button[data-action="withdrawal"].recent-withdrawal {
 button[data-action="withdrawal"].recent-withdrawal:hover:not(:disabled) {
   border-color: #ff0000;
   background: #ff0000;
+}
+
+button[data-action="withdrawal"].related-recent-withdrawal {
+  border-color: #ffd31f;
+  color: #242626;
+  background: #ffd31f;
+}
+
+button[data-action="withdrawal"].related-recent-withdrawal:hover:not(:disabled) {
+  border-color: #ffd31f;
+  background: #ffd31f;
 }
 
 .create-user-button {
@@ -2934,6 +2974,49 @@ button:disabled {
 .dialog[data-operation="recent-withdrawal"] .dialog-actions button.secondary {
   border-color: #713c3c;
   color: #ffdada;
+}
+
+.dialog[data-operation="related-withdrawal"],
+.dialog[data-operation="last-deposit-withdrawal-warning"] {
+  border-color: #ffd31f;
+}
+
+.dialog[data-operation="related-withdrawal"] h2,
+.dialog[data-operation="last-deposit-withdrawal-warning"] h2 {
+  color: #ffd31f;
+}
+
+.dialog[data-operation="related-withdrawal"] .dialog-actions,
+.dialog[data-operation="last-deposit-withdrawal-warning"] .dialog-actions {
+  border-top-color: #6b592d;
+}
+
+.related-withdrawal-list {
+  margin: 0;
+  padding-left: 20px;
+  color: #ffd31f;
+}
+
+.related-withdrawal-list li + li {
+  margin-top: 6px;
+}
+
+.related-withdrawal-continue,
+.last-deposit-withdrawal-warning-continue {
+  border-color: #ffd31f;
+  color: #242626;
+  background: #ffd31f;
+}
+
+.related-withdrawal-continue:hover:not(:disabled),
+.last-deposit-withdrawal-warning-continue:hover:not(:disabled) {
+  background: #ffd31f;
+}
+
+.dialog[data-operation="related-withdrawal"] .dialog-actions button.secondary,
+.dialog[data-operation="last-deposit-withdrawal-warning"] .dialog-actions button.secondary {
+  border-color: #6b592d;
+  color: #f7e6bc;
 }
 
 .dialog[data-operation="bonus-disabled-confirmation"] {
@@ -3434,7 +3517,17 @@ button:disabled {
   border-color: #53615f;
 }
 
-.movement-history-item[data-operation="exchange"] {
+.movement-history-item[data-status="processing"],
+.movement-history-item[data-status="needs-review"] {
+  border-color: #d6a53a;
+}
+
+.movement-history-item[data-status="needs-review"] .movement-history-amount,
+.movement-history-item[data-status="processing"] .movement-history-amount {
+  color: #e2c878;
+}
+
+.movement-history-item[data-operation="exchange"]:not([data-status="processing"]):not([data-status="needs-review"]) {
   border-color: #53615f;
 }
 
@@ -3452,7 +3545,25 @@ button:disabled {
   color: #e2c878;
 }
 
-.movement-history-item[data-deposit-type="advertising"]:not([data-status="pending-verification"]) .movement-history-amount {
+.movement-history-item[data-status="cancelled"] {
+  border-style: dashed;
+  opacity: 0.68;
+}
+
+.movement-history-item[data-status="cancelled"] .movement-history-amount,
+.movement-history-cancelled {
+  color: #e2c878;
+}
+
+.movement-history-cancelled {
+  flex: 0 1 auto;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.movement-history-item[data-deposit-type="advertising"]:not([data-status="pending-verification"]):not([data-status="cancelled"]) .movement-history-amount {
   color: #65cfff;
 }
 

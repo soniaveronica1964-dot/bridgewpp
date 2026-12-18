@@ -14,7 +14,8 @@ const POLL_TIMEOUT_MS = 20_000;
 const REMOTE_REQUEST_MAX_AGE_MS = 5 * 60_000;
 const STATUS_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const STATUS_REQUEST_MAX_BYTES = Math.ceil(STATUS_IMAGE_MAX_BYTES / 3) * 4 + 64 * 1024;
-const STATUS_JOB_TIMEOUT_MS = 10 * 60_000;
+const STATUS_OPERATION_TRACKING_TTL_MS = 24 * 60 * 60_000;
+const STATUS_JOB_TIMEOUT_MS = STATUS_OPERATION_TRACKING_TTL_MS;
 const ALLOWED_REQUEST_TYPES = new Set([
   "AGENT_BALANCE_REQUEST",
   "MULTIPANEL_AGENT_BALANCE_REQUEST",
@@ -57,6 +58,8 @@ const waitingStatusUpdatePolls = [];
 const pendingRequests = new Map();
 const remoteNonces = new Map();
 const statusUpdateJobs = new Map();
+const cancelledStatusOperations = new Map();
+const statusOperationProfiles = new Map();
 const lastSeenStatusProfiles = new Map();
 const statusProfileNames = new Map();
 const statusProfileRevisions = new Map();
@@ -584,6 +587,31 @@ async function handleRequest(request, response) {
     return;
   }
 
+  if (url.pathname === "/v1/status-update-cancelled" && request.method === "GET") {
+    if (role !== "client") {
+      sendJson(response, 403, { ok: false, error: "Solo los perfiles secundarios pueden consultar la cancelación." }, origin);
+      return;
+    }
+    const operationId = url.searchParams.get("operationId") || "";
+    const profileId = url.searchParams.get("profileId") || "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(profileId)) {
+      sendJson(response, 400, { ok: false, error: "La consulta de cancelación no es válida." }, origin);
+      return;
+    }
+    const cancellation = cancelledStatusOperations.get(operationId);
+    if (cancellation && Date.now() >= cancellation.expiresAt) {
+      cancelledStatusOperations.delete(operationId);
+    }
+    sendJson(response, 200, {
+      ok: true,
+      cancelled: Boolean(cancellation &&
+        Date.now() < cancellation.expiresAt &&
+        cancellation.profileIds.has(profileId))
+    }, origin);
+    return;
+  }
+
   if (url.pathname === "/v1/status-update" && request.method === "POST") {
     if (role !== "primary") {
       sendJson(response, 403, { ok: false, error: "Solo el perfil principal puede iniciar un cambio de estado." }, origin);
@@ -597,8 +625,11 @@ async function handleRequest(request, response) {
       return;
     }
     const action = body?.action ?? "replace";
+    const operationId = body?.operationId ?? body?.id;
     const needsImage = action !== "delete";
     if (typeof body?.id !== "string" || !/^[0-9a-f-]{36}$/i.test(body.id) ||
+      typeof operationId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId) ||
       !["delete", "upload", "replace"].includes(action) ||
       needsImage && (typeof body.image !== "string" || !isValidBase64(body.image)) ||
       !needsImage && body.image !== undefined ||
@@ -610,6 +641,19 @@ async function handleRequest(request, response) {
       sendJson(response, 400, { ok: false, error: "La solicitud de cambio de estado no es válida." }, origin);
       return;
     }
+    const now = Date.now();
+    for (const [cancelledId, cancellation] of cancelledStatusOperations) {
+      if (now >= cancellation.expiresAt) cancelledStatusOperations.delete(cancelledId);
+    }
+    for (const [trackedId, operation] of statusOperationProfiles) {
+      if (now >= operation.expiresAt) statusOperationProfiles.delete(trackedId);
+    }
+    const existingCancellation = cancelledStatusOperations.get(operationId);
+    if (existingCancellation && Date.now() < existingCancellation.expiresAt) {
+      sendJson(response, 409, { ok: false, error: "La operación de cambio de estado ya fue cancelada." }, origin);
+      return;
+    }
+    cancelledStatusOperations.delete(operationId);
     if (needsImage) {
       const image = Buffer.from(body.image, "base64");
       const isPng = image.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
@@ -622,7 +666,6 @@ async function handleRequest(request, response) {
         return;
       }
     }
-    const now = Date.now();
     for (const [jobId, existingJob] of statusUpdateJobs) {
       if (now >= existingJob.expiresAt) {
         statusUpdateJobs.delete(jobId);
@@ -636,8 +679,17 @@ async function handleRequest(request, response) {
       .filter((profileId) =>
         !excludedProfileIds.includes(profileId) &&
         (targetProfileIds === undefined || targetProfileIds.includes(profileId)));
+    const operationProfiles = new Set(
+      statusOperationProfiles.get(operationId)?.profileIds || []
+    );
+    for (const profileId of targets) operationProfiles.add(profileId);
+    statusOperationProfiles.set(operationId, {
+      expiresAt: now + STATUS_OPERATION_TRACKING_TTL_MS,
+      profileIds: operationProfiles
+    });
     const job = {
       id: body.id,
+      operationId,
       targets,
       results: new Map(),
       expiresAt: now + STATUS_JOB_TIMEOUT_MS
@@ -648,6 +700,7 @@ async function handleRequest(request, response) {
       changed: true,
       revision: ++statusUpdateRevision,
       id: body.id,
+      operationId,
       action,
       ...(needsImage ? { image: body.image } : {})
     };
@@ -666,6 +719,62 @@ async function handleRequest(request, response) {
       }
     }
     sendJson(response, 200, { ok: true, id: body.id, action, targets }, origin);
+    return;
+  }
+
+  if (url.pathname === "/v1/status-update-cancel" && request.method === "POST") {
+    if (role !== "primary") {
+      sendJson(response, 403, { ok: false, error: "Solo el perfil principal puede cancelar el cambio de estado." }, origin);
+      return;
+    }
+    let body;
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      sendJson(response, 400, { ok: false, error: error.message }, origin);
+      return;
+    }
+    const operationId = body?.operationId;
+    if (typeof operationId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId)) {
+      sendJson(response, 400, { ok: false, error: "La operación que se desea cancelar no es válida." }, origin);
+      return;
+    }
+    const now = Date.now();
+    for (const [cancelledId, cancellation] of cancelledStatusOperations) {
+      if (now >= cancellation.expiresAt) cancelledStatusOperations.delete(cancelledId);
+    }
+    for (const [trackedId, operation] of statusOperationProfiles) {
+      if (now >= operation.expiresAt) statusOperationProfiles.delete(trackedId);
+    }
+    const profileIds = new Set(
+      statusOperationProfiles.get(operationId)?.profileIds || []
+    );
+    for (const job of statusUpdateJobs.values()) {
+      if (job.operationId !== operationId) continue;
+      job.cancelled = true;
+      for (const profileId of job.targets) {
+        profileIds.add(profileId);
+        if (!job.results.has(profileId)) {
+          job.results.set(profileId, {
+            profileId,
+            ok: false,
+            error: "La operación fue cancelada por el usuario."
+          });
+        }
+      }
+    }
+    cancelledStatusOperations.set(operationId, {
+      expiresAt: now + STATUS_OPERATION_TRACKING_TTL_MS,
+      profileIds
+    });
+    if (latestStatusUpdate?.operationId === operationId) latestStatusUpdate = null;
+    statusUpdateRevision += 1;
+    for (const poll of waitingStatusUpdatePolls.splice(0)) {
+      clearTimeout(poll.timer);
+      poll.finish({ ok: true, changed: false, revision: statusUpdateRevision });
+    }
+    sendJson(response, 200, { ok: true, operationId, cancelled: true }, origin);
     return;
   }
 
@@ -691,7 +800,7 @@ async function handleRequest(request, response) {
       }
     }
     sendJson(response, 200, getStatusUpdateResult(job), origin);
-    if (job.results.size === job.targets.length) {
+    if (job.results.size === job.targets.length && !job.cancelled) {
       statusUpdateJobs.delete(job.id);
       if (latestStatusUpdate?.id === job.id) latestStatusUpdate = null;
     }
@@ -717,11 +826,13 @@ async function handleRequest(request, response) {
       sendJson(response, 400, { ok: false, error: "El resultado del perfil no es válido." }, origin);
       return;
     }
-    job.results.set(body.profileId, {
-      profileId: body.profileId,
-      ok: body.ok,
-      ...(body.error ? { error: body.error } : {})
-    });
+    if (!job.results.has(body.profileId)) {
+      job.results.set(body.profileId, {
+        profileId: body.profileId,
+        ok: body.ok,
+        ...(body.error ? { error: body.error } : {})
+      });
+    }
     sendJson(response, 200, { ok: true }, origin);
     return;
   }

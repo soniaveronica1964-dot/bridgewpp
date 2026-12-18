@@ -260,6 +260,35 @@
     return profileId;
   }
 
+  async function monitorStatusUpdateCancellation(operationId, profileId, signal) {
+    while (!signal.aborted) {
+      try {
+        const status = await sendRuntimeMessage({
+          type: "BRIDGE_STATUS_UPDATE_CANCELLED_GET",
+          operationId,
+          profileId
+        });
+        if (!status?.ok) {
+          throw new Error(status?.error || "No se pudo consultar la cancelación.");
+        }
+        if (status.cancelled) {
+          const cancelled = await sendRuntimeMessage({
+            type: "STATUS_UPDATE_CANCEL_LOCAL",
+            operationId
+          });
+          if (!cancelled?.ok) {
+            throw new Error(cancelled?.error || "No se pudo detener la operación en este perfil.");
+          }
+          return;
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error("[Ganamos balance extension] No se pudo consultar la cancelación del cambio de estado.", error);
+      }
+      await sleep(1000);
+    }
+  }
+
   async function runSecondaryStatusUpdateBridge(profileId, profileName) {
     let revision = 0;
     while (true) {
@@ -280,6 +309,9 @@
         const action = update.action;
         if (!["delete", "upload", "replace"].includes(action) ||
           typeof update.id !== "string" ||
+          typeof update.operationId !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+            .test(update.operationId) ||
           action === "delete" && update.image !== undefined ||
           action !== "delete" && typeof update.image !== "string") {
           throw new Error("El puente devolvió una acción de estado incompleta o no válida; no se ejecutó en este perfil.");
@@ -287,11 +319,35 @@
         revision = update.revision;
         let result;
         try {
-          result = await sendRuntimeMessage({
-            type: "STATUS_UPDATE_EXECUTE",
-            action,
-            ...(update.image === undefined ? {} : { image: update.image })
+          const cancellation = await sendRuntimeMessage({
+            type: "BRIDGE_STATUS_UPDATE_CANCELLED_GET",
+            operationId: update.operationId,
+            profileId
           });
+          if (!cancellation?.ok) {
+            throw new Error(cancellation?.error || "No se pudo comprobar si la operación fue cancelada.");
+          }
+          if (cancellation.cancelled) {
+            result = { ok: false, error: "La operación fue cancelada por el usuario." };
+          } else {
+            const monitorController = new AbortController();
+            const monitor = monitorStatusUpdateCancellation(
+              update.operationId,
+              profileId,
+              monitorController.signal
+            );
+            try {
+              result = await sendRuntimeMessage({
+                type: "STATUS_UPDATE_EXECUTE",
+                operationId: update.operationId,
+                action,
+                ...(update.image === undefined ? {} : { image: update.image })
+              });
+            } finally {
+              monitorController.abort();
+              await monitor;
+            }
+          }
         } catch (error) {
           result = { ok: false, error: error.message || "No se pudo aplicar el cambio de estado." };
         }
@@ -299,8 +355,13 @@
           type: "BRIDGE_STATUS_UPDATE_RESULT",
           id: update.id,
           profileId,
-          ok: result?.ok === true,
-          ...(!result?.ok ? { error: result?.error || "No se pudo cambiar el estado." } : {})
+          ok: result?.ok === true && !result.debuggerWarning,
+          ...(!result?.ok || result?.debuggerWarning
+            ? {
+                error: result?.error || result.debuggerWarning ||
+                  "No se pudo cambiar el estado."
+              }
+            : {})
         });
         if (!reported?.ok) {
           throw new Error(reported?.error || "No se pudo informar el resultado del cambio de estado.");

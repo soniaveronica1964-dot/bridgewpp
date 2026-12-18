@@ -56,7 +56,27 @@
     },
     async getMovements(filters = {}) {
       const response = await send("MOVEMENTS_GET", { filters });
-      return response.movements;
+      const completedTransfers = new Map();
+      for (const movement of response.movements) {
+        if (movement?.operation !== "exchange" ||
+          movement.transferType !== "last-deposit" ||
+          movement.status !== "complete" ||
+          typeof movement.sourceMovementKey !== "string" ||
+          typeof movement.recordKey !== "string" ||
+          completedTransfers.has(movement.sourceMovementKey)) continue;
+        completedTransfers.set(movement.sourceMovementKey, movement);
+      }
+      return response.movements.map((movement) => {
+        const transfer = completedTransfers.get(movement.recordKey);
+        return transfer
+          ? {
+              ...movement,
+              status: "cancelled",
+              cancelledByMovementKey: transfer.recordKey,
+              cancelledToPlatform: transfer.toPlatform
+            }
+          : movement;
+      });
     },
     async getAdvertisingStats(filters = { days: 30 }, excludedProfiles = []) {
       const response = await send("ADVERTISING_STATS_GET", {

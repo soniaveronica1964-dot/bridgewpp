@@ -1553,6 +1553,22 @@ function validateExchange(data, suffixes) {
     Number(data.monto.replace(",", ".")) <= 0) {
     return false;
   }
+  if (data.transfer !== undefined) {
+    const { transactionAmount, bonusAmount } = data.transfer || {};
+    if (typeof transactionAmount !== "string" ||
+      !/^\d+(?:[.,]\d{1,2})?$/.test(transactionAmount) ||
+      typeof bonusAmount !== "string" ||
+      !/^\d+(?:[.,]\d{1,2})?$/.test(bonusAmount)) {
+      return false;
+    }
+    const principalMinor = Math.round(Number(transactionAmount.replace(",", ".")) * 100);
+    const bonusMinor = Math.round(Number(bonusAmount.replace(",", ".")) * 100);
+    const totalMinor = Math.round(Number(data.monto.replace(",", ".")) * 100);
+    if (principalMinor <= 0 || bonusMinor < 0 ||
+      principalMinor + bonusMinor !== totalMinor) {
+      return false;
+    }
+  }
   const fromValid = data.fromPlatform === "ganamos"
     ? isValidUsername(data.fromUsername, suffixes.ganamos)
     : isValidMultiPanelUsername(data.fromUsername, suffixes.multipanel);
@@ -1571,13 +1587,24 @@ async function runExchangeRequest(data) {
     monto: amount
   });
 
+  let depositVerification;
   try {
     const depositResult = await runTransactionRequest({
       operation: "deposit",
       platform: data.toPlatform,
       nombre: data.toUsername,
-      monto: amount
+      monto: data.transfer?.transactionAmount || amount,
+      ...(data.transfer && Number(data.transfer.bonusAmount.replace(",", ".")) > 0
+        ? {
+            bonus: {
+              enabled: true,
+              mode: "value",
+              value: data.transfer.bonusAmount
+            }
+          }
+        : {})
     });
+    depositVerification = depositResult.verification;
     if (depositResult.verification?.status === "pending") {
       return {
         ok: false,
@@ -1593,8 +1620,7 @@ async function runExchangeRequest(data) {
       error: `El retiro de $${amount} en ${data.fromPlatform === "ganamos" ? "Ganamos" : "MultiPanel"} se confirmó, pero no se pudo acreditar en ${data.toPlatform === "ganamos" ? "Ganamos" : "MultiPanel"}. Verificá ambos saldos antes de volver a operar. Detalle: ${error.message}`
     };
   }
-
-  return { ok: true };
+  return { ok: true, verification: depositVerification };
 }
 
 async function resetUserPassword(data) {
@@ -2001,6 +2027,9 @@ async function publishStatusUpdate(message) {
   const action = message.action ?? "replace";
   const needsImage = action !== "delete";
   if (typeof message.id !== "string" || !/^[0-9a-f-]{36}$/i.test(message.id) ||
+    typeof message.operationId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(message.operationId) ||
     !["delete", "upload", "replace"].includes(action) ||
     message.targetProfileIds !== undefined &&
       !isValidBridgeProfileIds(message.targetProfileIds) ||
@@ -2015,6 +2044,7 @@ async function publishStatusUpdate(message) {
     timeoutMs: 20_000,
     body: {
       id: message.id,
+      operationId: message.operationId,
       action,
       ...(needsImage ? { image: message.image } : {}),
       excludedProfileIds,
@@ -2030,6 +2060,28 @@ async function publishStatusUpdate(message) {
     );
   }
   return receipt;
+}
+
+async function cancelStatusUpdate(message) {
+  const { role, token } = await getBridgeSettings();
+  if (role !== "primary" || !token) {
+    throw new Error("Este perfil no está configurado como principal.");
+  }
+  if (typeof message.operationId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(message.operationId)) {
+    throw new Error("La operación que se desea cancelar no es válida.");
+  }
+  const result = await bridgeFetch("/v1/status-update-cancel", token, {
+    method: "POST",
+    timeoutMs: 10_000,
+    body: { operationId: message.operationId }
+  });
+  if (!result?.ok || result.operationId !== message.operationId ||
+    result.cancelled !== true) {
+    throw new Error(result?.error || "El puente no confirmó la cancelación.");
+  }
+  return result;
 }
 
 async function pollStatusUpdate(message) {
@@ -2053,6 +2105,30 @@ async function pollStatusUpdate(message) {
     `/v1/status-update?revision=${message.revision}&profileId=${encodeURIComponent(message.profileId)}&profileName=${encodeURIComponent(message.profileName.trim())}`,
     token,
     { timeoutMs: 25_000 }
+  );
+}
+
+async function getStatusUpdateCancellation(message) {
+  const { role, token } = await getBridgeSettings();
+  if (role !== "secondary" || !token) {
+    throw new Error("Este perfil no está configurado como secundario.");
+  }
+  if (typeof message.operationId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(message.operationId) ||
+    typeof message.profileId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(message.profileId)) {
+    throw new Error("La consulta de cancelación no es válida.");
+  }
+  const { statusBridgeProfileId } = await chrome.storage.local.get("statusBridgeProfileId");
+  if (statusBridgeProfileId !== message.profileId) {
+    throw new Error("La identidad del perfil secundario no coincide.");
+  }
+  return bridgeFetch(
+    `/v1/status-update-cancelled?operationId=${encodeURIComponent(message.operationId)}&profileId=${encodeURIComponent(message.profileId)}`,
+    token,
+    { timeoutMs: 10_000 }
   );
 }
 
@@ -2532,14 +2608,23 @@ async function pressStatusDebuggerKey(tabId, message) {
 
 async function stopStatusDebuggerSession(tabId) {
   if (!statusDebuggerSessions.has(tabId)) return;
-  statusDebuggerSessions.delete(tabId);
-  try {
-    await chrome.debugger.detach({ tabId });
-  } catch (error) {
-    throw new Error(
-      `No se pudo cerrar la sesión debugger de WhatsApp: ${error.message || "error desconocido."}`
-    );
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await chrome.debugger.detach({ tabId });
+      statusDebuggerSessions.delete(tabId);
+      return;
+    } catch (error) {
+      if (!statusDebuggerSessions.has(tabId)) return;
+      lastError = error;
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
   }
+  throw new Error(
+    `No se pudo cerrar la sesión debugger de WhatsApp después de varios intentos: ${lastError?.message || "error desconocido."}`
+  );
 }
 
 chrome.debugger.onDetach.addListener((source) => {
@@ -2982,17 +3067,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "STATUS_UPDATE_EXECUTE") {
-    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number" ||
+      typeof message.operationId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(message.operationId)) {
       sendResponse({ ok: false, error: "Origen no autorizado para cambiar el estado." });
       return;
     }
     chrome.tabs.sendMessage(sender.tab.id, {
       type: "STATUS_UPDATE_LOCAL_EXECUTE",
+      operationId: message.operationId,
       action: message.action ?? "replace",
       ...(message.image === undefined ? {} : { image: message.image })
     }).then(sendResponse).catch((error) => sendResponse({
       ok: false,
       error: error.message || "No se pudo ejecutar el cambio de estado en WhatsApp Web."
+    }));
+    return true;
+  }
+
+  if (message?.type === "STATUS_UPDATE_CANCEL_LOCAL") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number" ||
+      typeof message.operationId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(message.operationId)) {
+      sendResponse({ ok: false, error: "Origen no autorizado para cancelar el cambio de estado." });
+      return;
+    }
+    chrome.tabs.sendMessage(sender.tab.id, {
+      type: "STATUS_UPDATE_LOCAL_CANCEL",
+      operationId: message.operationId
+    }).then(sendResponse).catch((error) => sendResponse({
+      ok: false,
+      error: error.message || "No se pudo cancelar el cambio de estado en este perfil."
     }));
     return true;
   }
@@ -3023,6 +3130,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if ([
     "BRIDGE_STATUS_UPDATE_PUBLISH",
+    "BRIDGE_STATUS_UPDATE_CANCEL",
+    "BRIDGE_STATUS_UPDATE_CANCELLED_GET",
     "BRIDGE_STATUS_UPDATE_RESULTS_GET",
     "BRIDGE_STATUS_UPDATE_POLL",
     "BRIDGE_STATUS_UPDATE_RESULT"
@@ -3033,11 +3142,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     const operation = message.type === "BRIDGE_STATUS_UPDATE_PUBLISH"
       ? publishStatusUpdate(message)
-      : message.type === "BRIDGE_STATUS_UPDATE_RESULTS_GET"
-        ? getStatusUpdateResults(message.id)
-        : message.type === "BRIDGE_STATUS_UPDATE_POLL"
-          ? pollStatusUpdate(message)
-          : reportStatusUpdateResult(message);
+      : message.type === "BRIDGE_STATUS_UPDATE_CANCEL"
+        ? cancelStatusUpdate(message)
+        : message.type === "BRIDGE_STATUS_UPDATE_CANCELLED_GET"
+          ? getStatusUpdateCancellation(message)
+          : message.type === "BRIDGE_STATUS_UPDATE_RESULTS_GET"
+            ? getStatusUpdateResults(message.id)
+            : message.type === "BRIDGE_STATUS_UPDATE_POLL"
+              ? pollStatusUpdate(message)
+              : reportStatusUpdateResult(message);
     operation.then(sendResponse).catch((error) => sendResponse({
       ok: false,
       error: error.message || "No se pudo sincronizar el cambio de estado."

@@ -1102,6 +1102,7 @@
     updateUserAccumulatesBonusesPresentation(host, accumulatesBonuses);
     updateRelatedContactsIndicator(findContactTitle());
     updateWithdrawalLimitIndicator(findContactTitle());
+    void updateWithdrawalButtonState(host, accountsKey);
 
     const root = host.shadowRoot;
     const sportBetsInput = root.querySelector(
@@ -1271,23 +1272,188 @@
   }
 
   async function readUserRelatedContacts(preferenceId) {
-    return readUserPreference(
+    const { accountKeys, legacyKey } = getUserPreferenceKeys(
       preferenceId,
       "userRelatedContacts",
-      getUserRelatedContactsKey,
-      (value) => typeof value === "string",
-      ""
+      getUserRelatedContactsKey
     );
+    const stored = await stateStorage.get([...accountKeys, legacyKey]);
+    const contacts = new Map();
+    let hasAccountValue = false;
+    for (const key of accountKeys) {
+      if (typeof stored[key] !== "string") continue;
+      hasAccountValue = true;
+      for (const contact of stored[key].split("/").map((value) => value.trim()).filter(Boolean)) {
+        const normalized = contact.toLowerCase();
+        if (!contacts.has(normalized)) contacts.set(normalized, contact);
+      }
+    }
+    if (hasAccountValue) return [...contacts.values()].join(" / ");
+
+    if (typeof stored[legacyKey] === "string") {
+      if (accountKeys.length) {
+        void stateStorage.set(Object.fromEntries(accountKeys.map((key) => [key, stored[legacyKey]])))
+          .catch((error) => console.error(
+            "[Ganamos balance extension] No se pudo trasladar userRelatedContacts a la configuración del usuario.",
+            error
+          ));
+      }
+      return stored[legacyKey];
+    }
+    return "";
   }
 
-  async function saveUserRelatedContacts(preferenceId, value) {
-    const cleaned = typeof value === "string" ? value.trim() : "";
-    await saveUserPreference(
-      preferenceId,
-      "userRelatedContacts",
-      getUserRelatedContactsKey,
-      cleaned
+  function splitRelatedContacts(value) {
+    return typeof value === "string"
+      ? value.split("/").map((contact) => contact.trim()).filter(Boolean)
+      : [];
+  }
+
+  function getRelatedContactAccounts(contact) {
+    const parsed = findPlatformUsernames(contact);
+    const accounts = ["ganamos", "multipanel"].flatMap((platform) => {
+      const username = parsed[platform] || parsed.legacy[platform]?.username;
+      return username && username.length <= 128
+        ? [{ platform, username: username.toLowerCase() }]
+        : [];
+    });
+    if (accounts.length) return accounts;
+
+    const aliases = contact.trim().split(/[\s/.\\]+/).map((part) =>
+      part.replace(/^[^\p{L}\p{N}._-]+/u, "")
+        .replace(/[^\p{L}\p{M}\p{N}._-]+$/u, ""));
+    for (const alias of aliases) {
+      const match = alias.match(
+        /^([\p{L}\p{M}\p{N}._-]*\d[\p{L}\p{M}\p{N}._-]*?)([a-z])(\2*)$/iu
+      );
+      if (!match || match[1].length + 1 + match[3].length > 128) continue;
+      const suffix = match[2].toLowerCase();
+      const platform = suffix === platformSuffixes.ganamos ||
+        legacyPlatformSuffixes.ganamos.includes(suffix)
+        ? "ganamos"
+        : suffix === platformSuffixes.multipanel ||
+            legacyPlatformSuffixes.multipanel.includes(suffix)
+          ? "multipanel"
+          : null;
+      if (platform) {
+        return [{
+          platform,
+          username: `${match[1]}${suffix}${match[3]}`.toLowerCase()
+        }];
+      }
+    }
+    return [];
+  }
+
+  function getRelatedContactAccountId(account) {
+    return `${account.platform}:${account.username.toLowerCase()}`;
+  }
+
+  async function getRelatedContactSettings(accountKeys) {
+    const settings = {};
+    for (let index = 0; index < accountKeys.length; index += 20) {
+      Object.assign(
+        settings,
+        await stateStorage.get(accountKeys.slice(index, index + 20))
+      );
+    }
+    return settings;
+  }
+
+  async function collectRelatedContactAccounts(ownerAccounts, seedContacts) {
+    const accounts = new Map();
+    const pending = [];
+    const visited = new Set();
+    const addAccount = (account) => {
+      if (!account?.username || !["ganamos", "multipanel"].includes(account.platform)) return;
+      const normalized = { platform: account.platform, username: account.username.toLowerCase() };
+      const id = getRelatedContactAccountId(normalized);
+      if (accounts.has(id) || visited.has(id)) return;
+      accounts.set(id, normalized);
+      pending.push(normalized);
+    };
+
+    ownerAccounts.forEach(addAccount);
+    seedContacts.forEach((contact) => getRelatedContactAccounts(contact).forEach(addAccount));
+
+    while (pending.length) {
+      const batch = pending.splice(0);
+      const batchAccounts = batch.filter((account) => !visited.has(getRelatedContactAccountId(account)));
+      if (!batchAccounts.length) continue;
+      batchAccounts.forEach((account) => visited.add(getRelatedContactAccountId(account)));
+      const accountKeys = batchAccounts.map((account) =>
+        getUserAccountSettingKey("userRelatedContacts", account));
+      const stored = await getRelatedContactSettings(accountKeys);
+      for (const key of accountKeys) {
+        for (const contact of splitRelatedContacts(stored[key])) {
+          getRelatedContactAccounts(contact).forEach(addAccount);
+        }
+      }
+    }
+
+    return accounts;
+  }
+
+  async function saveRelatedContactGroup(preferenceId, previousValue, nextValue) {
+    const ownerAccounts = Array.isArray(preferenceId?.accounts) ? preferenceId.accounts : [];
+    if (!ownerAccounts.length) {
+      throw new Error("No se pudo identificar el usuario para sincronizar los contactos relacionados.");
+    }
+
+    const previousContacts = splitRelatedContacts(previousValue);
+    const nextContacts = splitRelatedContacts(nextValue);
+    const unresolvedContact = nextContacts.find((contact) =>
+      getRelatedContactAccounts(contact).length === 0);
+    if (unresolvedContact) {
+      throw new Error(
+        `No se pudo identificar la plataforma de "${unresolvedContact}". Usá el nombre de usuario con su sufijo.`
+      );
+    }
+
+    const ownerIds = new Set(ownerAccounts.map(getRelatedContactAccountId));
+    const previousIds = new Set(previousContacts.flatMap((contact) =>
+      getRelatedContactAccounts(contact).map(getRelatedContactAccountId)));
+    const nextIds = new Set(nextContacts.flatMap((contact) =>
+      getRelatedContactAccounts(contact).map(getRelatedContactAccountId)));
+    const removedIds = [...previousIds].filter((id) => !nextIds.has(id) && !ownerIds.has(id));
+    const members = await collectRelatedContactAccounts(
+      ownerAccounts,
+      [...previousContacts, ...nextContacts]
     );
+
+    for (const id of removedIds) members.delete(id);
+
+    const ownerLabel = ownerAccounts[0].username;
+    const changes = {};
+    for (const [id, account] of members) {
+      const isOwner = ownerIds.has(id);
+      const peers = new Map();
+      for (const [peerId, peerAccount] of members) {
+        if (ownerIds.has(peerId)) {
+          if (!isOwner) peers.set(ownerLabel.toLowerCase(), ownerLabel);
+        } else if (peerId !== id) {
+          peers.set(peerAccount.username.toLowerCase(), peerAccount.username);
+        }
+      }
+      const contacts = [...peers.values()].join(" / ");
+      if (contacts.length > 1200) {
+        throw new Error("El grupo supera el límite de caracteres de contactos relacionados.");
+      }
+      changes[getUserAccountSettingKey("userRelatedContacts", account)] = contacts;
+    }
+
+    for (const account of ownerAccounts) {
+      const id = getRelatedContactAccountId(account);
+      if (members.has(id)) continue;
+      changes[getUserAccountSettingKey("userRelatedContacts", account)] = "";
+    }
+    for (const id of removedIds) {
+      const [platform, username] = id.split(":");
+      changes[getUserAccountSettingKey("userRelatedContacts", { platform, username })] = "";
+    }
+
+    await stateStorage.set(changes);
+    return changes[getUserAccountSettingKey("userRelatedContacts", ownerAccounts[0])] || "";
   }
 
   function getContactVisualTagIdentities(usernames, phone, label) {
@@ -6092,7 +6258,9 @@
       });
       if (contactKey !== agentBalanceContactKey || view !== agentBalanceView) return;
       const allMovements = storedMovements
-        .filter((record) => ["deposit", "withdrawal"].includes(record?.operation))
+        .filter((record) =>
+          ["deposit", "withdrawal"].includes(record?.operation) &&
+          record.status !== "cancelled")
         .sort((first, second) => second.timestamp - first.timestamp);
       const movements = allMovements
         .filter((record) => record.status !== "pending-verification");
@@ -6187,7 +6355,7 @@
     }
   }
 
-  async function saveAgentMovement(
+  function createAgentMovementRecord(
     contactKey,
     operation,
     amount,
@@ -6200,8 +6368,14 @@
       toPlatform,
       status,
       verification,
-      depositType
-    }
+      depositType,
+      transferId,
+      transferType,
+      sourceMovementKey,
+      destinationMovementKey,
+      transferToUsername,
+      transferState
+    } = {}
   ) {
     const record = {
       contactKey,
@@ -6212,11 +6386,18 @@
       username,
       ...(transactionAmount != null ? { transactionAmount: Number(transactionAmount) } : {}),
       ...(bonusAmount != null ? { bonusAmount: Number(bonusAmount) } : {}),
+      ...(operation === "withdrawal" ? { withdrawalBonusRecorded: true } : {}),
       ...(fromPlatform ? { fromPlatform } : {}),
       ...(toPlatform ? { toPlatform } : {}),
       ...(status ? { status } : {}),
       ...(verification ? { verification } : {}),
-      ...(operation === "deposit" && depositType ? { depositType } : {})
+      ...(operation === "deposit" && depositType ? { depositType } : {}),
+      ...(transferId ? { transferId } : {}),
+      ...(transferType ? { transferType } : {}),
+      ...(sourceMovementKey ? { sourceMovementKey } : {}),
+      ...(destinationMovementKey ? { destinationMovementKey } : {}),
+      ...(transferToUsername ? { transferToUsername } : {}),
+      ...(transferState ? { transferState } : {})
     };
     const accountIds = getMovementAccountIds(
       contactKey,
@@ -6224,6 +6405,23 @@
     );
     if (accountIds.length) record.accountIds = accountIds;
     const recordKey = `${AGENT_MOVEMENT_PREFIX}${record.timestamp}:${crypto.randomUUID()}`;
+    return { recordKey, record };
+  }
+
+  async function saveAgentMovement(
+    contactKey,
+    operation,
+    amount,
+    platform,
+    options = {}
+  ) {
+    const { recordKey, record } = createAgentMovementRecord(
+      contactKey,
+      operation,
+      amount,
+      platform,
+      options
+    );
     await stateStorage.set({ [recordKey]: record });
     if (operation === "withdrawal") {
       const host = document.getElementById(HOST_ID);
@@ -6233,6 +6431,7 @@
         void updateWithdrawalButtonState(host, contactKey);
       }
     }
+    return recordKey;
   }
 
   async function findRecentUserWithdrawal(contactKey) {
@@ -6250,12 +6449,60 @@
       movement.timestamp <= Date.now())[0] || null;
   }
 
+  function getRelatedContactMovementFilter(contact) {
+    const username = contact.toLowerCase();
+    const filters = {
+      ganamosUsername: username,
+      multipanelUsername: username
+    };
+
+    for (const platform of ["ganamos", "multipanel"]) {
+      const suffixes = [...new Set([
+        platformSuffixes[platform],
+        ...legacyPlatformSuffixes[platform]
+      ])];
+      const matchingSuffix = suffixes.find((suffix) =>
+        username.endsWith(suffix) && username.length > suffix.length);
+      if (!matchingSuffix) continue;
+
+      filters[`${platform}UsernameBase`] = username.slice(0, -matchingSuffix.length);
+      filters[`${platform}UsernameSuffixes`] = suffixes;
+    }
+
+    return filters;
+  }
+
+  async function findRecentRelatedWithdrawals(relatedContacts) {
+    const contacts = [...new Set(
+      relatedContacts.split("/").map((contact) => contact.trim()).filter(Boolean)
+    )];
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const withdrawals = await Promise.all(contacts.map(async (contact) => {
+      const movements = await stateStorage.getMovements({
+        ...getRelatedContactMovementFilter(contact),
+        operation: "withdrawal",
+        since: cutoff,
+        limit: 10
+      });
+      const movement = movements.find((candidate) =>
+        Number.isFinite(candidate.timestamp) &&
+        candidate.timestamp >= cutoff &&
+        candidate.timestamp <= Date.now() &&
+        Number.isFinite(candidate.amount) &&
+        ["ganamos", "multipanel"].includes(candidate.platform));
+      return movement ? { ...movement, relatedContact: contact } : null;
+    }));
+
+    return withdrawals.filter(Boolean).sort((left, right) => right.timestamp - left.timestamp);
+  }
+
   function renderRecentWithdrawalButtonState(host, button, recentWithdrawalTimestamp, contactKey) {
     if (!Number.isFinite(recentWithdrawalTimestamp)) {
       const recentWithdrawalState = host.recentWithdrawalState || new Map();
       if (contactKey) recentWithdrawalState.delete(contactKey);
       host.recentWithdrawalState = recentWithdrawalState;
       button.classList.remove("recent-withdrawal");
+      button.classList.remove("related-recent-withdrawal");
       button.textContent = "Retirar";
       button.title = "Retirar";
       return;
@@ -6268,6 +6515,7 @@
       minute: "2-digit",
       hourCycle: "h23"
     }).format(recentWithdrawalTimestamp);
+    button.classList.remove("related-recent-withdrawal");
     button.classList.add("recent-withdrawal");
     button.textContent = `Ret. (${withdrawalTime})`;
     button.title = `Hubo un retiro en las últimas 24 horas (${withdrawalTime})`;
@@ -6284,14 +6532,38 @@
     }
   }
 
+  function renderRelatedWithdrawalButtonState(host, button, movement, contactKey) {
+    const withdrawalTime = new Intl.DateTimeFormat("es-AR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).format(movement.timestamp);
+    button.classList.remove("recent-withdrawal");
+    button.classList.add("related-recent-withdrawal");
+    button.textContent = `Ret. (${withdrawalTime})`;
+    button.title =
+      `Un contacto relacionado (${movement.relatedContact}) ya retiró en las últimas 24 horas (${withdrawalTime})`;
+
+    const timeUntilExpiry = movement.timestamp + 24 * 60 * 60 * 1000 - Date.now();
+    if (timeUntilExpiry > 0) {
+      host.recentWithdrawalTimer = window.setTimeout(
+        () => void updateWithdrawalButtonState(host, contactKey),
+        timeUntilExpiry + 100
+      );
+    }
+  }
+
   async function updateWithdrawalButtonState(host, contactKey) {
     const button = host.shadowRoot?.querySelector('button[data-action="withdrawal"]');
     if (!button) return;
+    const requestId = (host.withdrawalStateRequestId || 0) + 1;
+    host.withdrawalStateRequestId = requestId;
     if (host.recentWithdrawalTimer) {
       window.clearTimeout(host.recentWithdrawalTimer);
       host.recentWithdrawalTimer = null;
     }
     button.classList.remove("recent-withdrawal");
+    button.classList.remove("related-recent-withdrawal");
     button.textContent = "Retirar";
     button.title = "Retirar";
 
@@ -6306,12 +6578,21 @@
 
     try {
       const recentWithdrawal = await findRecentUserWithdrawal(contactKey);
-      if (host.dataset.accounts !== contactKey) return;
-      if (!recentWithdrawal) {
-        if (contactKey) recentWithdrawalState.delete(contactKey);
+      if (host.dataset.accounts !== contactKey ||
+        host.withdrawalStateRequestId !== requestId) return;
+      if (recentWithdrawal) {
+        renderRecentWithdrawalButtonState(host, button, recentWithdrawal.timestamp, contactKey);
         return;
       }
-      renderRecentWithdrawalButtonState(host, button, recentWithdrawal.timestamp, contactKey);
+
+      const relatedWithdrawals = await findRecentRelatedWithdrawals(host.dataset.relatedContacts || "");
+      if (host.dataset.accounts !== contactKey ||
+        host.withdrawalStateRequestId !== requestId) return;
+      if (relatedWithdrawals.length) {
+        renderRelatedWithdrawalButtonState(host, button, relatedWithdrawals[0], contactKey);
+      } else if (contactKey) {
+        recentWithdrawalState.delete(contactKey);
+      }
     } catch (error) {
       console.error("[Ganamos balance extension] No se pudo verificar si hubo un retiro reciente.", error);
     }
@@ -6407,6 +6688,75 @@
     });
   }
 
+  function confirmRecentRelatedWithdrawals(root, username, movements) {
+    return new Promise((resolve) => {
+      let answered = false;
+      const finish = (shouldContinue) => {
+        if (answered) return;
+        answered = true;
+        modal.remove();
+        resolve(shouldContinue);
+      };
+
+      const modal = document.createElement("div");
+      modal.className = "modal recent-withdrawal-modal";
+      registerModalEscapeHandler(modal, () => finish(false));
+      modal.addEventListener("click", (event) => {
+        if (event.target === modal) finish(false);
+      });
+
+      const dialog = document.createElement("section");
+      dialog.className = "dialog";
+      dialog.dataset.operation = "related-withdrawal";
+      dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
+      const title = document.createElement("h2");
+      title.textContent = "Retiro de contacto relacionado";
+      const message = document.createElement("p");
+      message.className = "notice";
+      message.textContent =
+        `Uno o más contactos relacionados de ${username} ya retiraron en las últimas 24 horas:`;
+      const withdrawals = document.createElement("ul");
+      withdrawals.className = "related-withdrawal-list";
+      withdrawals.setAttribute("aria-label", "Retiros recientes de contactos relacionados");
+      for (const movement of movements) {
+        const item = document.createElement("li");
+        const date = new Intl.DateTimeFormat("es-AR", {
+          dateStyle: "short",
+          timeStyle: "short"
+        }).format(movement.timestamp);
+        const platform = movement.platform === "ganamos" ? "Ganamos" : "MultiPanel";
+        item.textContent =
+          `${movement.relatedContact}: $${formatCurrency(Number(movement.amount))} en ${platform}, el ${date}.`;
+        withdrawals.append(item);
+      }
+      const question = document.createElement("p");
+      question.className = "notice";
+      question.textContent = "¿Querés continuar igualmente con el retiro?";
+
+      const actions = document.createElement("div");
+      actions.className = "dialog-actions";
+      const actionButtons = document.createElement("div");
+      actionButtons.className = "dialog-action-buttons";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "secondary";
+      cancel.textContent = "Cancelar";
+      cancel.addEventListener("click", () => finish(false));
+      const accept = document.createElement("button");
+      accept.type = "button";
+      accept.className = "related-withdrawal-continue";
+      accept.textContent = "Aceptar";
+      accept.addEventListener("click", () => finish(true));
+      actionButtons.append(cancel, accept);
+      actions.append(actionButtons);
+      dialog.append(title, message, withdrawals, question, actions);
+      modal.append(dialog);
+      root.append(modal);
+      cancel.focus();
+    });
+  }
+
   function confirmDisabledBonusDeposit(root, username, amount, bonus) {
     return new Promise((resolve) => {
       let answered = false;
@@ -6459,6 +6809,63 @@
     });
   }
 
+  function confirmLastDepositAfterWithdrawal(root, withdrawal) {
+    return new Promise((resolve) => {
+      let answered = false;
+      const finish = (shouldContinue) => {
+        if (answered) return;
+        answered = true;
+        modal.remove();
+        resolve(shouldContinue);
+      };
+
+      const modal = document.createElement("div");
+      modal.className = "modal last-deposit-withdrawal-warning-modal";
+      registerModalEscapeHandler(modal, () => finish(false));
+      modal.addEventListener("click", (event) => {
+        if (event.target === modal) finish(false);
+      });
+
+      const dialog = document.createElement("section");
+      dialog.className = "dialog";
+      dialog.dataset.operation = "last-deposit-withdrawal-warning";
+      dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
+      const title = document.createElement("h2");
+      title.textContent = "Ojo con el bono";
+      const message = document.createElement("p");
+      message.className = "notice";
+      const date = new Intl.DateTimeFormat("es-AR", {
+        dateStyle: "short",
+        timeStyle: "short"
+      }).format(withdrawal.timestamp);
+      const platform = withdrawal.platform === "ganamos" ? "Ganamos" : "MultiPanel";
+      message.textContent =
+        `El último movimiento fue un retiro de $${formatCurrency(withdrawal.amount)} en ${platform} (${date}). Es posible que el bono ya se haya descontado. ¿Cargar igualmente los datos del último depósito?`;
+
+      const actions = document.createElement("div");
+      actions.className = "dialog-actions";
+      const actionButtons = document.createElement("div");
+      actionButtons.className = "dialog-action-buttons";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "secondary";
+      cancel.textContent = "Cancelar";
+      cancel.addEventListener("click", () => finish(false));
+      const accept = document.createElement("button");
+      accept.type = "button";
+      accept.className = "last-deposit-withdrawal-warning-continue";
+      accept.textContent = "Continuar";
+      accept.addEventListener("click", () => finish(true));
+      actionButtons.append(cancel, accept);
+      actions.append(actionButtons);
+      dialog.append(title, message, actions);
+      modal.append(dialog);
+      root.append(modal);
+      cancel.focus();
+    });
+  }
+
   async function startWithdrawal(host, { skipMovementRecord = false } = {}) {
     if (withdrawalChecksInProgress.has(host)) return;
     withdrawalChecksInProgress.add(host);
@@ -6483,8 +6890,15 @@
         try {
           const recentWithdrawal = await findRecentUserWithdrawal(contactKey);
           if (host.dataset.accounts !== contactKey) return false;
-          if (!recentWithdrawal) return true;
-          return await confirmRecentWithdrawal(root, username, recentWithdrawal);
+          if (recentWithdrawal) {
+            return await confirmRecentWithdrawal(root, username, recentWithdrawal);
+          }
+          const relatedWithdrawals = await findRecentRelatedWithdrawals(
+            host.dataset.relatedContacts || ""
+          );
+          if (host.dataset.accounts !== contactKey) return false;
+          if (!relatedWithdrawals.length) return true;
+          return await confirmRecentRelatedWithdrawals(root, username, relatedWithdrawals);
         } catch (error) {
           console.error("[Ganamos balance extension] No se pudo verificar el retiro reciente antes de abrir el formulario.", error);
           return true;
@@ -6897,6 +7311,7 @@
         updateUserAccumulatesBonusesPresentation(host, accumulatesBonuses);
         host.dataset.relatedContacts = relatedContacts;
         updateRelatedContactsIndicator(findContactTitle());
+        void updateWithdrawalButtonState(host, contactKey);
       } catch (error) {
         console.error(
           "[Ganamos balance extension] No se pudo cargar la configuración de apuestas deportivas.",
@@ -7060,15 +7475,23 @@
       }
     });
     relatedContactsInput.addEventListener("change", async () => {
-      const previousContacts = savedRelatedContacts;
+      const previousContacts = host.dataset.accounts === contactKey
+        ? host.dataset.relatedContacts
+        : savedRelatedContacts;
       const nextContacts = relatedContactsInput.value.trim();
       relatedContactsInput.disabled = true;
       try {
-        await saveUserRelatedContacts(preferenceId, nextContacts);
-        savedRelatedContacts = nextContacts;
+        const synchronizedContacts = await saveRelatedContactGroup(
+          preferenceId,
+          previousContacts,
+          nextContacts
+        );
+        savedRelatedContacts = synchronizedContacts;
         if (host.dataset.accounts !== contactKey || activeAccountsKey !== contactKey) return;
-        host.dataset.relatedContacts = nextContacts;
+        relatedContactsInput.value = synchronizedContacts;
+        host.dataset.relatedContacts = synchronizedContacts;
         updateRelatedContactsIndicator(findContactTitle());
+        void updateWithdrawalButtonState(host, contactKey);
       } catch (error) {
         relatedContactsInput.value = previousContacts;
         showToast(
@@ -7145,10 +7568,12 @@
       dateLabel.append(dateInput);
 
       const amountLabel = document.createElement("label");
-      amountLabel.textContent = movement.operation === "deposit" &&
-        Number.isFinite(movement.transactionAmount)
-        ? "Monto de la carga"
-        : "Monto";
+      amountLabel.textContent =
+        movement.operation === "deposit" && Number.isFinite(movement.transactionAmount)
+          ? "Monto de la carga"
+          : movement.operation === "withdrawal"
+            ? "Monto total del retiro"
+            : "Monto";
       const amountInput = document.createElement("input");
       amountInput.type = "number";
       amountInput.min = "0.01";
@@ -7195,6 +7620,14 @@
           error.hidden = false;
           return;
         }
+        if (movement.operation === "withdrawal" &&
+          movement.withdrawalBonusRecorded === true &&
+          Number.isFinite(movement.bonusAmount) &&
+          amount < movement.bonusAmount) {
+          error.textContent = "El monto total no puede ser menor que el bono recuperado.";
+          error.hidden = false;
+          return;
+        }
 
         save.disabled = true;
         cancel.disabled = true;
@@ -7206,6 +7639,13 @@
           updatedMovement.transactionAmount = amount;
           updatedMovement.amount = amount +
             (Number.isFinite(movement.bonusAmount) ? movement.bonusAmount : 0);
+        } else if (movement.operation === "withdrawal") {
+          const recoveredBonus = movement.withdrawalBonusRecorded === true &&
+            Number.isFinite(movement.bonusAmount)
+            ? movement.bonusAmount
+            : 0;
+          updatedMovement.amount = amount;
+          updatedMovement.transactionAmount = amount - recoveredBonus;
         } else {
           updatedMovement.amount = amount;
         }
@@ -7247,7 +7687,8 @@
           (movement.operation === "exchange" &&
             [movement.fromPlatform, movement.toPlatform].includes(selectedPlatform))));
       const lastWithdrawal = periodSelect.value === "since-withdrawal"
-        ? filtered.find((movement) => movement.operation === "withdrawal")
+        ? filtered.find((movement) =>
+          movement.operation === "withdrawal" && movement.status !== "cancelled")
         : null;
       const fromTimestamp = periodSelect.value === "custom" && fromInput.value
         ? new Date(fromInput.value).getTime()
@@ -7269,23 +7710,25 @@
           (toTimestamp === null || movement.timestamp <= toTimestamp));
       }
 
-      const sums = visibleMovements.reduce((total, movement) => {
-        if (movement.operation === "deposit") {
-          if (Number.isFinite(movement.transactionAmount)) {
-            total.deposits += movement.transactionAmount;
-          } else if (Number.isFinite(movement.bonusAmount)) {
-            total.deposits += Math.max(0, movement.amount - movement.bonusAmount);
-          } else {
-            total.unknownDeposits += 1;
+      const sums = visibleMovements
+        .filter((movement) => movement.status !== "cancelled")
+        .reduce((total, movement) => {
+          if (movement.operation === "deposit") {
+            if (Number.isFinite(movement.transactionAmount)) {
+              total.deposits += movement.transactionAmount;
+            } else if (Number.isFinite(movement.bonusAmount)) {
+              total.deposits += Math.max(0, movement.amount - movement.bonusAmount);
+            } else {
+              total.unknownDeposits += 1;
+            }
+            if (Number.isFinite(movement.bonusAmount)) {
+              total.bonuses += movement.bonusAmount;
+            }
+          } else if (movement.operation === "withdrawal") {
+            total.withdrawals += movement.amount;
           }
-          if (Number.isFinite(movement.bonusAmount)) {
-            total.bonuses += movement.bonusAmount;
-          }
-        } else if (movement.operation === "withdrawal") {
-          total.withdrawals += movement.amount;
-        }
-        return total;
-      }, { deposits: 0, withdrawals: 0, bonuses: 0, unknownDeposits: 0 });
+          return total;
+        }, { deposits: 0, withdrawals: 0, bonuses: 0, unknownDeposits: 0 });
       depositTotal.value.textContent = `$${formatCurrency(sums.deposits)}`;
       withdrawalTotal.value.textContent = `$${formatCurrency(sums.withdrawals)}`;
       bonusTotal.value.textContent = `$${formatCurrency(sums.bonuses)}`;
@@ -7329,6 +7772,9 @@
           item.dataset.depositType = "advertising";
         }
         if (movement.status) item.dataset.status = movement.status;
+        const isTransferMovement = Boolean(
+          movement.transferId || movement.cancelledByMovementKey
+        );
         const platformName = (platform) => platform === "ganamos" ? "Ganamos" : "MultiPanel";
         item.setAttribute("aria-label", movement.operation === "exchange"
           ? `Intercambio ${platformName(movement.fromPlatform)} a ${platformName(movement.toPlatform)}`
@@ -7351,16 +7797,43 @@
           amount.textContent = `$${formatCurrency(movement.amount)}`;
           const description = document.createElement("span");
           description.className = "movement-history-exchange";
-          const exchangeStatus = movement.status === "partial"
-            ? "Intercambio incompleto"
-            : movement.status === "pending-verification"
-              ? "Intercambio pendiente de verificación"
-              : "Intercambio";
+          const exchangeStatus = movement.transferType === "last-deposit"
+            ? movement.status === "complete"
+              ? "Traslado de última carga"
+              : movement.status === "pending-verification"
+                ? "Traslado pendiente de verificación"
+                : movement.status === "partial" || movement.status === "needs-review"
+                  ? "Traslado incompleto: requiere revisión"
+                  : movement.status === "processing"
+                    ? "Traslado en curso"
+                    : "Traslado de última carga"
+            : movement.status === "partial"
+              ? "Intercambio incompleto"
+              : movement.status === "pending-verification"
+                ? "Intercambio pendiente de verificación"
+                : "Intercambio";
           description.textContent = `${exchangeStatus}: ${platformName(movement.fromPlatform)} → ${platformName(movement.toPlatform)}`;
           details.append(description, amount);
+          if (movement.transferState === "needs-review" && movement.transferError) {
+            const review = document.createElement("span");
+            review.className = "movement-history-verification";
+            review.textContent = `Revisar: ${movement.transferError}`;
+            details.append(review);
+          }
         } else {
           const amountText = `$${formatCurrency(transactionAmount)}`;
-          if (movement.status === "pending-verification") {
+          if (movement.status === "cancelled") {
+            amount.textContent = `Cancelada $${formatCurrency(movement.amount)}`;
+            const cancellation = document.createElement("span");
+            cancellation.className = "movement-history-cancelled";
+            cancellation.textContent = movement.cancelledToPlatform
+              ? `Trasladada a ${platformName(movement.cancelledToPlatform)}`
+              : "Trasladada";
+            cancellation.title = `Carga cancelada por traslado${movement.cancelledToPlatform
+              ? ` a ${platformName(movement.cancelledToPlatform)}`
+              : ""}`;
+            details.append(cancellation);
+          } else if (movement.status === "pending-verification") {
             amount.textContent = `Pendiente: $${formatCurrency(movement.amount)}`;
           } else {
             const sign = movement.operation === "deposit" ? "+" : "−";
@@ -7371,7 +7844,7 @@
         if (movement.operation === "deposit" && !hasTransactionAmount) {
           amount.title = "Total acreditado; el monto original no está disponible en este registro histórico";
         }
-        if (movement.operation === "deposit") {
+        if (movement.operation === "deposit" || movement.operation === "withdrawal") {
           if (movement.status === "pending-verification") {
             const verification = document.createElement("div");
             verification.className = "movement-history-verification";
@@ -7380,13 +7853,150 @@
           }
           const bonus = document.createElement("div");
           bonus.className = "movement-history-bonus";
-          bonus.textContent = Number.isFinite(movement.bonusAmount)
-            ? `Bono: $${formatCurrency(movement.bonusAmount)}`
-            : "Bono: Dato no Guardado";
+          bonus.textContent = movement.operation === "deposit"
+            ? Number.isFinite(movement.bonusAmount)
+              ? `Bono: $${formatCurrency(movement.bonusAmount)}`
+              : "Bono: Dato no Guardado"
+            : movement.withdrawalBonusRecorded === true &&
+                Number.isFinite(movement.bonusAmount)
+              ? `Bono: $${formatCurrency(movement.bonusAmount)}`
+              : "Bono: Dato no Guardado";
           details.append(bonus);
         }
         item.append(summary, details);
-        if (typeof movement.recordKey === "string" &&
+        if (movement.operation === "exchange" &&
+          movement.transferType === "last-deposit" &&
+          ["partial", "pending-verification", "needs-review"].includes(movement.status) &&
+          typeof movement.recordKey === "string" &&
+          movement.recordKey.startsWith(AGENT_MOVEMENT_PREFIX)) {
+          const confirmTransfer = document.createElement("button");
+          confirmTransfer.type = "button";
+          confirmTransfer.className = "movement-history-confirm";
+          confirmTransfer.textContent = "✓";
+          confirmTransfer.title = "Confirmar traslado después de verificar ambas plataformas";
+          confirmTransfer.setAttribute("aria-label", confirmTransfer.title);
+          confirmTransfer.addEventListener("click", async () => {
+            const transactionAmount = Number(movement.transactionAmount);
+            const bonusAmount = Number(movement.bonusAmount);
+            const totalAmount = Number(movement.amount);
+            const toUsername = movement.transferToUsername ||
+              platformUsernames[movement.toPlatform];
+            if (!toUsername ||
+              !Number.isFinite(transactionAmount) || transactionAmount <= 0 ||
+              !Number.isFinite(bonusAmount) || bonusAmount < 0 ||
+              !Number.isFinite(totalAmount) ||
+              Math.round((transactionAmount + bonusAmount) * 100) !==
+                Math.round(totalAmount * 100)) {
+              showToast(
+                host,
+                platformUsernames[movement.toPlatform] || "Chat",
+                "El traslado no contiene datos suficientes para confirmar la carga de destino.",
+                "error"
+              );
+              return;
+            }
+            if (storedMovements.some((candidate) =>
+              candidate.operation === "deposit" &&
+              candidate.transferId === movement.transferId &&
+              candidate.platform === movement.toPlatform)) {
+              showToast(
+                host,
+                toUsername,
+                "Ya existe una carga de destino vinculada a este traslado. Recargá el historial antes de confirmar.",
+                "error"
+              );
+              return;
+            }
+            const sourceMovement = storedMovements.find((candidate) =>
+              candidate.recordKey === movement.sourceMovementKey);
+            if (sourceMovement?.operation !== "deposit" ||
+              typeof sourceMovement.recordKey !== "string" ||
+              !sourceMovement.recordKey.startsWith(AGENT_MOVEMENT_PREFIX)) {
+              showToast(
+                host,
+                toUsername,
+                "No se encontró la carga original para cancelarla en el historial.",
+                "error"
+              );
+              return;
+            }
+            if (!window.confirm(
+              `¿Verificaste que se retiraron $${formatCurrency(totalAmount)} en ${platformName(movement.fromPlatform)} y que ${platformName(movement.toPlatform)} recibió $${formatCurrency(transactionAmount)} más $${formatCurrency(bonusAmount)} de bono? Solo confirmá si ambas operaciones están acreditadas.`
+            )) return;
+
+            confirmTransfer.disabled = true;
+            try {
+              const { recordKey, ...exchangeRecord } = movement;
+              const {
+                recordKey: sourceMovementKey,
+                ...sourceMovementRecord
+              } = sourceMovement;
+              const destinationMovement = createAgentMovementRecord(
+                contactKey,
+                "deposit",
+                totalAmount,
+                movement.toPlatform,
+                {
+                  username: toUsername,
+                  transactionAmount,
+                  bonusAmount,
+                  status: "confirmed",
+                  verification: {
+                    status: "manually-confirmed-transfer",
+                    manuallyConfirmedAt: Date.now()
+                  },
+                  transferId: movement.transferId,
+                  transferType: "last-deposit",
+                  sourceMovementKey: movement.sourceMovementKey
+                }
+              );
+              await stateStorage.set({
+                [recordKey]: {
+                  ...exchangeRecord,
+                  status: "complete",
+                  transferState: "complete",
+                  destinationMovementKey: destinationMovement.recordKey,
+                  completedAt: Date.now(),
+                  verification: {
+                    status: "manually-confirmed-transfer",
+                    manuallyConfirmedAt: Date.now()
+                  }
+                },
+                [destinationMovement.recordKey]: destinationMovement.record,
+                [sourceMovementKey]: {
+                  ...sourceMovementRecord,
+                  status: "cancelled",
+                  cancelledByMovementKey: recordKey,
+                  cancelledToPlatform: movement.toPlatform
+                }
+              });
+              await loadMovements();
+              const balanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
+              if (balanceHost && agentBalanceContactKey === contactKey &&
+                isAgentMovementView(agentBalanceView)) {
+                void renderAgentMovements(balanceHost, agentBalanceView);
+              }
+              showToast(
+                host,
+                toUsername,
+                "Traslado confirmado y registrado en el historial.",
+                "success"
+              );
+            } catch (error) {
+              console.error("[Ganamos balance extension] No se pudo confirmar el traslado revisado.", error);
+              confirmTransfer.disabled = false;
+              showToast(
+                host,
+                toUsername,
+                error.message || "No se pudo confirmar el traslado.",
+                "error"
+              );
+            }
+          });
+          item.append(confirmTransfer);
+        }
+        if (!isTransferMovement &&
+          typeof movement.recordKey === "string" &&
           movement.recordKey.startsWith(AGENT_MOVEMENT_PREFIX)) {
           if (movement.operation === "deposit" && movement.status === "pending-verification") {
             const confirmMovement = document.createElement("button");
@@ -10070,8 +10680,11 @@
     platformSelects.from.dataset.platform = platformSelects.from.value;
     platformSelects.to.dataset.platform = platformSelects.to.value;
     let sourceWasManuallyChanged = false;
+    let lastLoadTransfer = null;
+    let resetLastLoadMode = () => {};
     const syncPlatformSelections = (changed) => {
       sourceWasManuallyChanged = true;
+      resetLastLoadMode();
       const other = changed === "from" ? "to" : "from";
       if (platformSelects[changed].value === platformSelects[other].value) {
         platformSelects[other].value = platformSelects[changed].value === "ganamos"
@@ -10086,7 +10699,7 @@
     dialog.append(platformFields);
 
     const amountLabel = document.createElement("label");
-    amountLabel.textContent = "Monto";
+    amountLabel.textContent = "Monto manual";
     const amountEntry = document.createElement("div");
     amountEntry.className = "amount-entry";
     const amountInput = document.createElement("input");
@@ -10155,8 +10768,22 @@
       )),
       createBalanceShortcut("Todo", 1, "Completar con todo el saldo disponible")
     );
-    dialog.append(amountEntry);
-    dialog.append(createAmountShortcuts(amountInput));
+    const lastLoadOption = document.createElement("div");
+    lastLoadOption.className = "exchange-last-load-option";
+    const lastLoadButton = document.createElement("button");
+    lastLoadButton.type = "button";
+    lastLoadButton.className = "secondary exchange-last-load-button";
+    lastLoadButton.textContent = "Mover última carga";
+    lastLoadOption.append(lastLoadButton);
+    const amountShortcuts = createAmountShortcuts(amountInput);
+    const lastLoadPreview = document.createElement("p");
+    lastLoadPreview.className = "exchange-last-load-preview";
+    lastLoadPreview.hidden = true;
+    lastLoadOption.append(lastLoadPreview);
+    const manualAmountSection = document.createElement("div");
+    manualAmountSection.className = "exchange-manual-section";
+    manualAmountSection.append(amountEntry, amountShortcuts);
+    dialog.append(lastLoadOption, manualAmountSection);
 
     const actions = document.createElement("div");
     actions.className = "dialog-actions";
@@ -10173,6 +10800,119 @@
     actionButtons.append(cancel, confirm);
     actions.append(actionButtons);
     dialog.append(actions);
+
+    const manualAmountButtons = [
+      ...amountEntry.querySelectorAll(".withdrawal-rounding-shortcut"),
+      ...amountShortcuts.querySelectorAll("button")
+    ];
+    resetLastLoadMode = () => {
+      if (!lastLoadTransfer) return;
+      lastLoadTransfer = null;
+      amountInput.disabled = false;
+      amountInput.value = "";
+      amountInput.dispatchEvent(new Event("input", { bubbles: true }));
+      lastLoadButton.textContent = "Mover última carga";
+      lastLoadPreview.hidden = true;
+      confirm.textContent = "Intercambiar";
+      manualAmountButtons.forEach((button) => {
+        button.disabled = false;
+      });
+    };
+    lastLoadButton.addEventListener("click", async () => {
+      if (lastLoadTransfer) {
+        resetLastLoadMode();
+        return;
+      }
+
+      const fromPlatform = platformSelects.from.value;
+      const toPlatform = platformSelects.to.value;
+      lastLoadButton.disabled = true;
+      try {
+        const movements = await stateStorage.getMovements(
+          getMovementAccountFilter(openedAccountsKey)
+        );
+        if (host.dataset.accounts !== openedAccountsKey ||
+          platformSelects.from.value !== fromPlatform ||
+          platformSelects.to.value !== toPlatform) {
+          throw new Error("El chat o las plataformas cambiaron; volvé a buscar la última carga.");
+        }
+
+        const deposits = movements
+          .filter((movement) =>
+            movement.operation === "deposit" &&
+            movement.platform === fromPlatform &&
+            movement.status !== "cancelled")
+          .sort((first, second) => Number(second.timestamp) - Number(first.timestamp));
+        const movement = deposits[0];
+        if (!movement) {
+          throw new Error(`No hay cargas registradas en ${platformName(fromPlatform)}.`);
+        }
+        const blockingTransfer = movements.find((candidate) =>
+          candidate.operation === "exchange" &&
+          candidate.transferType === "last-deposit" &&
+          candidate.sourceMovementKey === movement.recordKey &&
+          candidate.status !== "complete" &&
+          candidate.status !== "failed");
+        if (blockingTransfer) {
+          throw new Error("La última carga ya tiene un traslado pendiente de revisión.");
+        }
+        if (movement.status === "pending-verification") {
+          throw new Error("La última carga está pendiente de verificación y no se puede trasladar todavía.");
+        }
+        const transactionAmount = Number(movement.transactionAmount);
+        const bonusAmount = Number(movement.bonusAmount);
+        const totalAmount = Number(movement.amount);
+        if (typeof movement.recordKey !== "string" ||
+          !movement.recordKey.startsWith(AGENT_MOVEMENT_PREFIX) ||
+          !Number.isFinite(movement.timestamp) ||
+          !Number.isFinite(transactionAmount) || transactionAmount <= 0 ||
+          !Number.isFinite(bonusAmount) || bonusAmount < 0 ||
+          !Number.isFinite(totalAmount) || totalAmount <= 0 ||
+          Math.round((transactionAmount + bonusAmount) * 100) !==
+            Math.round(totalAmount * 100)) {
+          throw new Error("La última carga no tiene un desglose válido de monto y bono.");
+        }
+
+        lastLoadTransfer = {
+          movement,
+          fromPlatform,
+          toPlatform,
+          transactionAmount,
+          bonusAmount,
+          totalAmount
+        };
+        amountInput.value = new Intl.NumberFormat("es-AR").format(totalAmount);
+        formatNumericInput(amountInput, amountInput.value.length);
+        amountInput.disabled = true;
+        amountInput.dispatchEvent(new Event("input", { bubbles: true }));
+        lastLoadButton.textContent = "Usar monto manual";
+        manualAmountButtons.forEach((button) => {
+          button.disabled = true;
+        });
+        confirm.textContent = "Confirmar traslado";
+        const date = new Intl.DateTimeFormat("es-AR", {
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23"
+        }).format(movement.timestamp);
+        lastLoadPreview.textContent =
+          `${date} · $${formatCurrency(transactionAmount)} + $${formatCurrency(bonusAmount)} bono · ${platformName(fromPlatform)} → ${platformName(toPlatform)}`;
+        lastLoadPreview.hidden = false;
+      } catch (error) {
+        showToast(
+          host,
+          usernames[fromPlatform],
+          error.message || "No se pudo cargar la última carga.",
+          "error",
+          `exchange-last-load:${openedAccountsKey}:${fromPlatform}`,
+          fromPlatform
+        );
+      } finally {
+        lastLoadButton.disabled = false;
+      }
+    });
 
     dialog.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -10219,6 +10959,253 @@
           error.message?.includes("chat cambió") ? null : fromPlatform
         );
         confirm.disabled = false;
+        return;
+      }
+
+      if (lastLoadTransfer) {
+        const selectedTransfer = lastLoadTransfer;
+        if (selectedTransfer.fromPlatform !== fromPlatform ||
+          selectedTransfer.toPlatform !== toPlatform ||
+          Math.round(selectedTransfer.totalAmount * 100) !== Math.round(amount * 100)) {
+          showToast(host, fromUsername, "La carga seleccionada ya no coincide con el intercambio. Volvé a seleccionarla.", "error");
+          confirm.disabled = false;
+          return;
+        }
+
+        let currentMovements;
+        try {
+          currentMovements = await stateStorage.getMovements(
+            getMovementAccountFilter(openedAccountsKey)
+          );
+          const currentDeposits = currentMovements
+            .filter((movement) =>
+              movement.operation === "deposit" &&
+              movement.platform === fromPlatform &&
+              movement.status !== "cancelled")
+            .sort((first, second) => Number(second.timestamp) - Number(first.timestamp));
+          const currentSource = currentMovements.find((movement) =>
+            movement.recordKey === selectedTransfer.movement.recordKey);
+          const hasPendingTransfer = currentMovements.some((movement) =>
+            movement.operation === "exchange" &&
+            movement.transferType === "last-deposit" &&
+            movement.sourceMovementKey === selectedTransfer.movement.recordKey &&
+            movement.status !== "complete" &&
+            movement.status !== "failed");
+          if (host.dataset.accounts !== openedAccountsKey ||
+            currentDeposits[0]?.recordKey !== selectedTransfer.movement.recordKey ||
+            !currentSource || currentSource.status === "cancelled" ||
+            hasPendingTransfer ||
+            Number(currentSource.transactionAmount) !== selectedTransfer.transactionAmount ||
+            Number(currentSource.bonusAmount) !== selectedTransfer.bonusAmount ||
+            Number(currentSource.amount) !== selectedTransfer.totalAmount) {
+            throw new Error("La última carga cambió o ya tiene un traslado iniciado. Volvé a cargar los movimientos.");
+          }
+        } catch (error) {
+          showToast(
+            host,
+            fromUsername,
+            error.message || "No se pudo verificar nuevamente la última carga.",
+            "error",
+            `exchange-last-load:${openedAccountsKey}:${fromPlatform}`,
+            fromPlatform
+          );
+          confirm.disabled = false;
+          return;
+        }
+
+        const transferId = crypto.randomUUID();
+        const amountString = numericInputString(amountInput);
+        const toastKey = `exchange:${transferId}`;
+        const exchangeMovement = createAgentMovementRecord(
+          openedAccountsKey,
+          "exchange",
+          amount,
+          fromPlatform,
+          {
+            username: fromUsername,
+            fromPlatform,
+            toPlatform,
+            transferToUsername: toUsername,
+            transactionAmount: selectedTransfer.transactionAmount,
+            bonusAmount: selectedTransfer.bonusAmount,
+            status: "processing",
+            transferId,
+            transferType: "last-deposit",
+            sourceMovementKey: selectedTransfer.movement.recordKey,
+            transferState: "processing"
+          }
+        );
+        try {
+          await stateStorage.set({
+            [exchangeMovement.recordKey]: exchangeMovement.record
+          });
+        } catch (error) {
+          showToast(
+            host,
+            fromUsername,
+            error.message || "No se pudo registrar el inicio del traslado.",
+            "error"
+          );
+          confirm.disabled = false;
+          return;
+        }
+
+        showToast(host, fromUsername, "Procesando traslado de la última carga...", "warning", toastKey);
+        root.replaceChildren();
+        let response;
+        let requestFailed = false;
+        try {
+          response = await chrome.runtime.sendMessage({
+            type: "EXCHANGE_REQUEST",
+            data: {
+              fromPlatform,
+              toPlatform,
+              fromUsername,
+              toUsername,
+              monto: amountString,
+              transfer: {
+                transactionAmount: String(selectedTransfer.transactionAmount),
+                bonusAmount: String(selectedTransfer.bonusAmount)
+              }
+            }
+          });
+        } catch (error) {
+          requestFailed = true;
+          let historyError = "";
+          try {
+            await stateStorage.set({
+              [exchangeMovement.recordKey]: {
+                ...exchangeMovement.record,
+                status: "needs-review",
+                transferState: "needs-review",
+                transferError: error.message || "No se pudo confirmar el resultado del traslado."
+              }
+            });
+          } catch (saveError) {
+            console.error("[Ganamos balance extension] No se pudo marcar el traslado para revisión.", saveError);
+            historyError = " Tampoco se pudo actualizar su estado en el historial.";
+          }
+          showToast(
+            host,
+            fromUsername,
+            `${error.message || "No se pudo confirmar el resultado del traslado."} Revisá ambas plataformas y no repitas el traslado hasta verificarlo.${historyError}`,
+            "error",
+            toastKey,
+            fromPlatform
+          );
+        }
+
+        if (!requestFailed && response?.partial) {
+          let historyError = "";
+          try {
+            await stateStorage.set({
+              [exchangeMovement.recordKey]: {
+                ...exchangeMovement.record,
+                status: response.verificationPending ? "pending-verification" : "partial",
+                transferState: "needs-review",
+                transferError: response.error || "El traslado quedó incompleto."
+              }
+            });
+          } catch (error) {
+            console.error("[Ganamos balance extension] No se pudo actualizar el intercambio incompleto.", error);
+            historyError = " No se pudo actualizar su estado en el historial.";
+          }
+          showToast(
+            host,
+            fromUsername,
+            `${response.error || "El traslado quedó incompleto."} La carga original sigue registrada; verificá ambas plataformas antes de volver a intentarlo.${historyError}`,
+            "error",
+            toastKey,
+            toPlatform
+          );
+        } else if (!requestFailed && response?.ok) {
+          const destinationMovement = createAgentMovementRecord(
+            openedAccountsKey,
+            "deposit",
+            selectedTransfer.totalAmount,
+            toPlatform,
+            {
+              username: toUsername,
+              transactionAmount: selectedTransfer.transactionAmount,
+              bonusAmount: selectedTransfer.bonusAmount,
+              status: "confirmed",
+              verification: response.verification,
+              transferId,
+              transferType: "last-deposit",
+              sourceMovementKey: selectedTransfer.movement.recordKey
+            }
+          );
+          const completedExchange = {
+            ...exchangeMovement.record,
+            status: "complete",
+            transferState: "complete",
+            destinationMovementKey: destinationMovement.recordKey,
+            completedAt: Date.now(),
+            ...(response.verification ? { verification: response.verification } : {})
+          };
+          const {
+            recordKey: sourceMovementKey,
+            ...sourceMovementRecord
+          } = selectedTransfer.movement;
+          try {
+            await stateStorage.set({
+              [exchangeMovement.recordKey]: completedExchange,
+              [destinationMovement.recordKey]: destinationMovement.record,
+              [sourceMovementKey]: {
+                ...sourceMovementRecord,
+                status: "cancelled",
+                cancelledByMovementKey: exchangeMovement.recordKey,
+                cancelledToPlatform: toPlatform
+              }
+            });
+            showToast(
+              host,
+              fromUsername,
+              `Carga trasladada: $${formatCurrency(selectedTransfer.transactionAmount)} + $${formatCurrency(selectedTransfer.bonusAmount)} de bono en ${platformName(toPlatform)}. La carga original quedó cancelada en las estadísticas.`,
+              "success",
+              toastKey
+            );
+          } catch (error) {
+            console.error("[Ganamos balance extension] El traslado se completó, pero no se pudo guardar su historial.", error);
+            showToast(
+              host,
+              fromUsername,
+              "El traslado se completó, pero el historial no confirmó el guardado. Revisá las plataformas y no repitas la operación.",
+              "error",
+              toastKey
+            );
+          }
+        } else if (!requestFailed) {
+          let historyError = "";
+          try {
+            await stateStorage.set({
+              [exchangeMovement.recordKey]: {
+                ...exchangeMovement.record,
+                status: "needs-review",
+                transferState: "needs-review",
+                transferError: response?.error || "No se pudo confirmar el resultado del traslado."
+              }
+            });
+          } catch (error) {
+            console.error("[Ganamos balance extension] No se pudo marcar el resultado del traslado para revisión.", error);
+            historyError = " No se pudo actualizar su estado en el historial.";
+          }
+          showToast(
+            host,
+            fromUsername,
+            `${response?.error || "No se pudo confirmar el resultado del traslado."} El estado quedó pendiente de revisión; no repitas la operación.${historyError}`,
+            "error",
+            toastKey,
+            toPlatform
+          );
+        }
+        if (agentBalanceContactKey === openedAccountsKey) {
+          const agentBalanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
+          if (agentBalanceHost) void renderAgentMovements(agentBalanceHost);
+        }
+        void refreshBalance(host);
+        void refreshAgentBalance(undefined, { force: true });
+        void refreshMultiPanelAgentBalance(undefined, { force: true });
         return;
       }
 
@@ -10864,15 +11851,19 @@
         loadLastDepositButton.disabled = true;
         try {
           const movements = await stateStorage.getMovements({
-            ...getMovementAccountFilter(openedAccountsKey),
-            operation: "deposit",
+            ...getMovementAccountFilter(openedAccountsKey)
           });
           if (host.dataset.accounts !== openedAccountsKey ||
             selectedPlatform !== balancePlatform) {
             throw new Error("El chat o la plataforma cambió; volvé a cargar el último depósito.");
           }
-          const movement = movements.find((candidate) =>
-            candidate?.operation === "deposit" && candidate.platform === balancePlatform);
+          const movement = movements
+            .filter((candidate) =>
+              candidate?.operation === "deposit" &&
+              candidate.platform === balancePlatform &&
+              candidate.status !== "cancelled")
+            .sort((first, second) =>
+              Number(second.timestamp) - Number(first.timestamp))[0];
           if (!movement) {
             throw new Error("No hay depósitos registrados para este usuario en esta plataforma.");
           }
@@ -10886,6 +11877,24 @@
           const bonusPercent = Math.round(bonusAmount / baseAmount * 10_000) / 100;
           if (bonusPercent > 100) {
             throw new Error("El porcentaje del último bono supera el máximo permitido.");
+          }
+          const lastFinancialMovement = movements
+            .filter((candidate) =>
+              ["deposit", "withdrawal"].includes(candidate?.operation) &&
+              candidate.status !== "cancelled" &&
+              Number.isFinite(candidate.timestamp))
+            .sort((first, second) => second.timestamp - first.timestamp)[0];
+          if (lastFinancialMovement?.operation === "withdrawal") {
+            const shouldContinue = await confirmLastDepositAfterWithdrawal(
+              root,
+              lastFinancialMovement
+            );
+            if (!shouldContinue) return;
+            if (host.dataset.accounts !== openedAccountsKey ||
+              selectedPlatform !== balancePlatform ||
+              !root.contains(modal)) {
+              throw new Error("El chat o la plataforma cambió; volvé a cargar el último depósito.");
+            }
           }
           const currentAmount = numericInputValue(amountInput);
           const alreadyAdjusted = lastAutomaticWithdrawalAdjustment &&
@@ -11109,6 +12118,16 @@
         ? numericInputValue(recoveryPercentInput) || 0
         : 0;
       const recoveryBonusValue = Math.ceil(recoveryLoad * recoveryPercent / 100);
+      if (operation === "withdrawal" && recoveryBonusValue > amountValue) {
+        showToast(
+          host,
+          username,
+          "El bono a recuperar no puede superar el monto total del retiro.",
+          "error"
+        );
+        amountInput.focus();
+        return;
+      }
       const cajaSyncId = crypto.randomUUID();
       if (operation === "deposit" && bonusDisabled && !advertisingDeposit && bonusValue > 0) {
         confirm.disabled = true;
@@ -11173,8 +12192,10 @@
             try {
               await saveAgentMovement(openedAccountsKey, operation, creditedAmount, selectedPlatform, {
                 username,
-                transactionAmount: amountValue,
-                bonusAmount: operation === "deposit" ? bonusValue : 0,
+                transactionAmount: operation === "withdrawal"
+                  ? amountValue - recoveryBonusValue
+                  : amountValue,
+                bonusAmount: operation === "deposit" ? bonusValue : recoveryBonusValue,
                 ...(advertisingDeposit ? { depositType: "advertising" } : {}),
                 status: pendingVerification ? "pending-verification" : undefined,
                 verification: response.verification
@@ -12058,6 +13079,7 @@
         if (host.dataset.accounts === accountsKey && activeAccountsKey === accountsKey) {
           host.dataset.relatedContacts = relatedContacts;
           updateRelatedContactsIndicator(findContactTitle());
+          void updateWithdrawalButtonState(host, accountsKey);
         }
       })
       .catch((error) => console.error(

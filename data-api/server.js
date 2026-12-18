@@ -886,6 +886,35 @@ async function writeExtensionState(pool, config, identity, changes, removes, exp
         }
       } else if (key.startsWith("agentMovement:")) {
         const movement = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+        if (movement.transferType === "last-deposit") {
+          if (!["exchange", "deposit"].includes(movement.operation) ||
+            typeof movement.transferId !== "string" ||
+            !UUID_PATTERN.test(movement.transferId) ||
+            typeof movement.sourceMovementKey !== "string" ||
+            movement.sourceMovementKey.length > 2048 ||
+            !movement.sourceMovementKey.startsWith("agentMovement:")) {
+            throw new ApiError(400, "invalid_movement_transfer", "Los datos del traslado de carga no son válidos.");
+          }
+          if (movement.operation === "exchange" && movement.status === "processing") {
+            const existingTransfer = await client.query(`
+              SELECT legacy_storage_key
+              FROM agent_movements
+              WHERE workspace_id = $1
+                AND operation = 'exchange'
+                AND legacy_record_json->>'transferType' = 'last-deposit'
+                AND legacy_record_json->>'sourceMovementKey' = $2
+                AND status IS DISTINCT FROM 'failed'
+                AND NOT (
+                  source_profile_id = $3
+                  AND legacy_storage_key = $4
+                )
+              LIMIT 1
+            `, [identity.workspace_id, movement.sourceMovementKey, identity.profile_id, key]);
+            if (existingTransfer.rowCount) {
+              throw new ApiError(409, "movement_transfer_in_progress", "Esta carga ya tiene un traslado registrado.");
+            }
+          }
+        }
         const accountIds = getMovementAccountIds(movement);
         const movementJson = JSON.stringify(accountIds.length
           ? { ...movement, accountIds }
@@ -2593,10 +2622,25 @@ function createDataApiServer({ pool, config }) {
         const until = to;
         const [summary, platforms, profiles, hiddenProfiles] = await Promise.all([
           pool.query(`
-            WITH advertising AS (
+            WITH active_movements AS (
+              SELECT movements.*
+              FROM agent_movements AS movements
+              WHERE movements.workspace_id = $1
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM agent_movements AS exchanges
+                  WHERE exchanges.workspace_id = movements.workspace_id
+                    AND exchanges.operation = 'exchange'
+                    AND exchanges.status = 'complete'
+                    AND exchanges.legacy_record_json->>'transferType' = 'last-deposit'
+                    AND exchanges.legacy_record_json->>'sourceMovementKey' =
+                      movements.legacy_storage_key
+                )
+            ),
+            advertising AS (
               SELECT contact_key, timestamp_ms, amount_minor, transaction_minor,
                      bonus_minor, platform, status, source_profile_id
-              FROM agent_movements
+              FROM active_movements
               WHERE workspace_id = $1
                 AND is_advertising
                 AND operation = 'deposit'
@@ -2634,7 +2678,7 @@ function createDataApiServer({ pool, config }) {
                        WHERE later.timestamp_ms > cohort.first_advertising_at + 2592000000
                      ) AS later_deposits_after_30_days
               FROM cohort
-              LEFT JOIN agent_movements AS later
+              LEFT JOIN active_movements AS later
                 ON later.workspace_id = $1
                AND later.contact_key = cohort.contact_key
                AND later.operation = 'deposit'
@@ -2764,7 +2808,7 @@ function createDataApiServer({ pool, config }) {
                 AS eligible_30_day_cohort,
               (SELECT count(*)::text FROM cohort
                WHERE EXISTS (
-                 SELECT 1 FROM agent_movements AS later
+                 SELECT 1 FROM active_movements AS later
                  WHERE later.workspace_id = $1
                    AND later.contact_key = cohort.contact_key
                    AND later.operation = 'deposit'
@@ -2774,7 +2818,7 @@ function createDataApiServer({ pool, config }) {
                )) AS customers_with_later_deposit,
               (SELECT count(*)::text FROM cohort
                WHERE EXISTS (
-                 SELECT 1 FROM agent_movements AS later
+                 SELECT 1 FROM active_movements AS later
                  WHERE later.workspace_id = $1
                    AND later.contact_key = cohort.contact_key
                    AND later.operation = 'deposit'
@@ -2785,7 +2829,7 @@ function createDataApiServer({ pool, config }) {
                )) AS customers_with_later_advertising,
               (SELECT count(*)::text FROM cohort
                WHERE EXISTS (
-                 SELECT 1 FROM agent_movements AS later
+                 SELECT 1 FROM active_movements AS later
                  WHERE later.workspace_id = $1
                    AND later.contact_key = cohort.contact_key
                    AND later.operation = 'deposit'
@@ -2796,7 +2840,7 @@ function createDataApiServer({ pool, config }) {
                )) AS customers_returned_within_7_days,
               (SELECT count(*)::text FROM cohort
                WHERE EXISTS (
-                 SELECT 1 FROM agent_movements AS later
+                 SELECT 1 FROM active_movements AS later
                  WHERE later.workspace_id = $1
                    AND later.contact_key = cohort.contact_key
                    AND later.operation = 'deposit'
@@ -2812,7 +2856,7 @@ function createDataApiServer({ pool, config }) {
                    count(*)::text AS deposits,
                    count(DISTINCT movements.contact_key)::text AS customers,
                    count(DISTINCT movements.contact_key) FILTER (WHERE EXISTS (
-                     SELECT 1 FROM agent_movements AS later
+                     SELECT 1 FROM active_movements AS later
                      WHERE later.workspace_id = movements.workspace_id
                        AND later.contact_key = movements.contact_key
                        AND later.operation = 'deposit'
@@ -2823,7 +2867,7 @@ function createDataApiServer({ pool, config }) {
                    COALESCE(sum(transaction_minor)::text, '0') AS transaction_minor,
                    COALESCE(sum(bonus_minor)::text, '0') AS bonus_minor,
                    COALESCE(sum(amount_minor)::text, '0') AS credited_minor
-            FROM agent_movements AS movements
+            FROM active_movements AS movements
             WHERE movements.workspace_id = $1
               AND movements.is_advertising
               AND movements.operation = 'deposit'
@@ -2840,7 +2884,7 @@ function createDataApiServer({ pool, config }) {
                    count(*)::text AS deposits,
                    count(DISTINCT movements.contact_key)::text AS customers,
                    count(DISTINCT movements.contact_key) FILTER (WHERE EXISTS (
-                     SELECT 1 FROM agent_movements AS later
+                     SELECT 1 FROM active_movements AS later
                      WHERE later.workspace_id = movements.workspace_id
                        AND later.contact_key = movements.contact_key
                        AND later.operation = 'deposit'
@@ -2851,7 +2895,7 @@ function createDataApiServer({ pool, config }) {
                    COALESCE(sum(movements.transaction_minor)::text, '0') AS transaction_minor,
                    COALESCE(sum(movements.bonus_minor)::text, '0') AS bonus_minor,
                    COALESCE(sum(movements.amount_minor)::text, '0') AS credited_minor
-            FROM agent_movements AS movements
+            FROM active_movements AS movements
             JOIN extension_profiles AS profiles
               ON profiles.profile_id = movements.source_profile_id
              AND profiles.workspace_id = movements.workspace_id
@@ -3033,10 +3077,29 @@ function createDataApiServer({ pool, config }) {
           limitClause = `LIMIT $${parameters.length}`;
         }
         const result = await pool.query(`
-          SELECT legacy_storage_key, legacy_record_json
-          FROM agent_movements
+          SELECT movements.legacy_storage_key,
+                 CASE
+                   WHEN transfer.legacy_storage_key IS NULL THEN movements.legacy_record_json
+                   ELSE movements.legacy_record_json || jsonb_build_object(
+                     'status', 'cancelled',
+                     'cancelledByMovementKey', transfer.legacy_storage_key,
+                     'cancelledToPlatform', transfer.legacy_record_json->>'toPlatform'
+                   )
+                 END AS legacy_record_json
+          FROM agent_movements AS movements
+          LEFT JOIN LATERAL (
+            SELECT exchanges.legacy_storage_key, exchanges.legacy_record_json
+            FROM agent_movements AS exchanges
+            WHERE exchanges.workspace_id = movements.workspace_id
+              AND exchanges.operation = 'exchange'
+              AND exchanges.status = 'complete'
+              AND exchanges.legacy_record_json->>'transferType' = 'last-deposit'
+              AND exchanges.legacy_record_json->>'sourceMovementKey' = movements.legacy_storage_key
+            ORDER BY exchanges.timestamp_ms DESC NULLS LAST, exchanges.legacy_storage_key DESC
+            LIMIT 1
+          ) AS transfer ON true
           WHERE ${filters.join(" AND ")}
-          ORDER BY timestamp_ms DESC NULLS LAST, legacy_storage_key DESC
+          ORDER BY movements.timestamp_ms DESC NULLS LAST, movements.legacy_storage_key DESC
           ${limitClause}
         `, parameters);
         sendJson(response, 200, {

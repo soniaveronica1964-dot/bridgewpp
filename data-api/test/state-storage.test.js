@@ -11,7 +11,30 @@ test("extension storage adapter routes reads and revisioned writes through the s
   const responses = [
     { ok: true, values: { activeBonusConfig: { enabled: false } }, revision: 7 },
     { ok: true, movements: [{ operation: "withdrawal", amount: 10 }] },
-    { ok: true, movements: [{ operation: "deposit", amount: 20 }] },
+    {
+      ok: true,
+      movements: [
+        {
+          operation: "deposit",
+          amount: 20,
+          recordKey: "agentMovement:100:source"
+        },
+        {
+          operation: "exchange",
+          status: "complete",
+          transferType: "last-deposit",
+          sourceMovementKey: "agentMovement:100:source",
+          toPlatform: "multipanel",
+          recordKey: "agentMovement:101:exchange"
+        },
+        {
+          operation: "deposit",
+          amount: 20,
+          platform: "multipanel",
+          recordKey: "agentMovement:102:destination"
+        }
+      ]
+    },
     { ok: true, stats: { summary: { deposits: "2" }, platforms: [], profiles: [] } },
     { ok: true, stats: { summary: { deposits: "1" }, platforms: [], profiles: [] } },
     { ok: true, recorded: true },
@@ -65,9 +88,18 @@ test("extension storage adapter routes reads and revisioned writes through the s
     ganamosUsername: "user-a",
     multipanelUsername: "user-b"
   });
-  assert.deepEqual(JSON.parse(JSON.stringify(accountMovements)), [
-    { operation: "deposit", amount: 20 }
-  ]);
+  assert.equal(accountMovements.length, 3);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(accountMovements[0])),
+    {
+      operation: "deposit",
+      amount: 20,
+      recordKey: "agentMovement:100:source",
+      status: "cancelled",
+      cancelledByMovementKey: "agentMovement:101:exchange",
+      cancelledToPlatform: "multipanel"
+    }
+  );
   const advertisingStats = await context.stateStorage.getAdvertisingStats({ from: 1000, to: 2000 });
   assert.equal(advertisingStats.summary.deposits, "2");
   const filteredAdvertisingStats = await context.stateStorage.getAdvertisingStats(
