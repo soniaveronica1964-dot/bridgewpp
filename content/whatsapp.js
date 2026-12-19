@@ -3784,6 +3784,7 @@
         break;
       }
     }
+    
     if (!messageContainer) return null;
     const chat = metadataElement.closest("#main");
     const chatTitle = chat?.querySelector('[data-testid="conversation-info-header-chat-title"]') ||
