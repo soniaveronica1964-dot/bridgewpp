@@ -4630,6 +4630,21 @@ input::placeholder {
   border-bottom-color: #4d9fff;
 }
 
+.agent-balance-amount[data-balance-level="yellow"] {
+  border-bottom-color: #ffd54f;
+  color: #ffd54f;
+}
+
+.agent-balance-amount[data-balance-level="orange"] {
+  border-bottom-color: #ff9a3c;
+  color: #ff9a3c;
+}
+
+.agent-balance-amount[data-balance-level="red"] {
+  border-bottom-color: #ff5b5b;
+  color: #ff5b5b;
+}
+
 .agent-balance-error {
   color: #f15c6d;
 }

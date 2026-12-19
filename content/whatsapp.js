@@ -12,6 +12,7 @@
   const PENDING_WITHDRAWAL_RED_AGE_MS = 15 * 60_000;
   const ACTIVE_BONUS_CONFIG_KEY = "activeBonusConfig";
   const PLATFORM_OUTAGE_CONFIG_KEY = "platformOutageConfig";
+  const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
   const SPORT_BETS_DISABLED_USERS_KEY = "sportBetsDisabledUsers";
   const USER_BONUS_DISABLED_KEY = "userBonusDisabled";
   const USER_ACCUMULATES_BONUSES_KEY = "userAccumulatesBonuses";
@@ -80,6 +81,10 @@
   let platformSuffixes = { ganamos: "f", multipanel: "y" };
   let legacyPlatformSuffixes = { ganamos: ["n", "t"], multipanel: ["z", "w", "p", "b"] };
   let platformOutageConfig = { ganamos: false, multipanel: false };
+  let agentBalanceThresholds = {
+    ganamos: { yellow: 0, orange: 0, red: 0 },
+    multipanel: { yellow: 0, orange: 0, red: 0 }
+  };
   let remoteCreateDestinations = [];
   let remoteCreateDestinationsLoaded = false;
   let remoteCreateDestinationsLoadPromise = null;
@@ -207,7 +212,8 @@
     "multiPanelSuffix",
     "multiPanelLegacySuffixes",
     ACTIVE_BONUS_CONFIG_KEY,
-    DEFAULT_WITHDRAWAL_LIMIT_KEY
+    DEFAULT_WITHDRAWAL_LIMIT_KEY,
+    AGENT_BALANCE_THRESHOLDS_KEY
   ])
     .then(({
       ganamosSuffix,
@@ -215,7 +221,8 @@
       multiPanelSuffix,
       multiPanelLegacySuffixes,
       activeBonusConfig,
-      defaultWithdrawalLimit: storedDefaultWithdrawalLimit
+      defaultWithdrawalLimit: storedDefaultWithdrawalLimit,
+      [AGENT_BALANCE_THRESHOLDS_KEY]: storedAgentBalanceThresholds
     }) => {
       defaultWithdrawalLimit = Number.isFinite(storedDefaultWithdrawalLimit) && storedDefaultWithdrawalLimit >= 0
         ? storedDefaultWithdrawalLimit
@@ -224,6 +231,14 @@
         [DEFAULT_WITHDRAWAL_LIMIT_KEY]: { newValue: defaultWithdrawalLimit }
       });
       activeBonusConfigCache = activeBonusConfig == null ? null : validateActiveBonusConfig(activeBonusConfig) || null;
+      if (storedAgentBalanceThresholds != null) {
+        try {
+          agentBalanceThresholds = validateAgentBalanceThresholds(storedAgentBalanceThresholds);
+        } catch (error) {
+          console.error("[Ganamos balance extension] No se pudieron cargar los umbrales de balance.", error);
+        }
+      }
+      renderAgentBalanceThresholds();
       markUnreadAfterStatusUpdateEnabled =
         activeBonusConfigCache?.[MARK_UNREAD_AFTER_STATUS_UPDATE_KEY] === true;
       updatePlatformSuffixes(
@@ -292,6 +307,19 @@
           "[Ganamos balance extension] No se pudo aplicar la configuración de plataformas caídas.",
           error
         );
+      }
+      if (areaName === "local" && changes[AGENT_BALANCE_THRESHOLDS_KEY]) {
+        try {
+          agentBalanceThresholds = changes[AGENT_BALANCE_THRESHOLDS_KEY].newValue == null
+            ? {
+                ganamos: { yellow: 0, orange: 0, red: 0 },
+                multipanel: { yellow: 0, orange: 0, red: 0 }
+              }
+            : validateAgentBalanceThresholds(changes[AGENT_BALANCE_THRESHOLDS_KEY].newValue);
+          renderAgentBalanceThresholds();
+        } catch (error) {
+          console.error("[Ganamos balance extension] No se pudieron aplicar los umbrales de balance.", error);
+        }
       }
     }
     if (areaName === "local" && changes[CONTACT_VISUAL_TAGS_KEY]) {
@@ -2264,6 +2292,7 @@
     amount.title = label.title;
     amount.textContent = displayValue;
     amount.classList.remove("agent-balance-error");
+    setAgentBalanceThreshold(amount, platform, isValidValue ? numericValue : null);
     clearAgentBalanceErrorToast(platform);
     setAgentBalanceError(host, platform);
   }
@@ -5029,6 +5058,74 @@
     amount.title = label.title;
     amount.textContent = "No disponible";
     amount.classList.remove("agent-balance-error");
+    setAgentBalanceThreshold(amount, platform, null);
+  }
+
+  function validateAgentBalanceThresholds(config) {
+    if (!config || typeof config !== "object" || Array.isArray(config) ||
+      Object.keys(config).some((platform) => !["ganamos", "multipanel"].includes(platform))) {
+      throw new Error("La configuración de umbrales de balance no es válida.");
+    }
+    const normalized = {};
+    for (const platform of ["ganamos", "multipanel"]) {
+      const values = config[platform];
+      if (!values || typeof values !== "object" || Array.isArray(values) ||
+        Object.keys(values).some((level) => !["yellow", "orange", "red"].includes(level)) ||
+        ["yellow", "orange", "red"].some((level) =>
+          typeof values[level] !== "number" || !Number.isFinite(values[level]) || values[level] < 0)) {
+        throw new Error("La configuración de umbrales de balance no es válida.");
+      }
+      if ((values.yellow !== 0 || values.orange !== 0 || values.red !== 0) &&
+        !(values.yellow > values.orange && values.orange > values.red)) {
+        throw new Error("La configuración de umbrales de balance no respeta el orden de colores.");
+      }
+      normalized[platform] = {
+        yellow: values.yellow,
+        orange: values.orange,
+        red: values.red
+      };
+    }
+    return normalized;
+  }
+
+  function setAgentBalanceThreshold(amount, platform, balance) {
+    if (balance === null || !Number.isFinite(balance)) {
+      delete amount.dataset.balanceValue;
+      delete amount.dataset.balanceLevel;
+      return;
+    }
+    amount.dataset.balanceValue = String(balance);
+    const thresholds = agentBalanceThresholds[platform];
+    if (thresholds.yellow === 0 && thresholds.orange === 0 && thresholds.red === 0) {
+      delete amount.dataset.balanceLevel;
+      return;
+    }
+    const level = balance < thresholds.red
+      ? "red"
+      : balance < thresholds.orange
+        ? "orange"
+        : balance < thresholds.yellow
+          ? "yellow"
+          : null;
+    if (level) amount.dataset.balanceLevel = level;
+    else delete amount.dataset.balanceLevel;
+  }
+
+  function renderAgentBalanceThresholds() {
+    const host = document.getElementById(AGENT_BALANCE_HOST_ID);
+    if (!host?.shadowRoot) return;
+    for (const platform of ["ganamos", "multipanel"]) {
+      const amount = host.shadowRoot.querySelector(
+        `.agent-balance-amount[data-platform="${platform}"]`
+      );
+      if (!amount) continue;
+      const balance = Number(amount.dataset.balanceValue);
+      setAgentBalanceThreshold(
+        amount,
+        platform,
+        amount.dataset.balanceValue !== undefined && Number.isFinite(balance) ? balance : null
+      );
+    }
   }
 
   function applyPlatformOutageConfig(config, settingsHost = null) {
@@ -6218,6 +6315,14 @@
       balance === null ? "Error" : `$${formatCurrency(balance)}`);
     const names = results.map(({ destination }) => destination.name);
     const failures = results.filter(({ error }) => error);
+    const availableBalances = results
+      .map(({ balance }) => balance)
+      .filter((balance) => Number.isFinite(balance));
+    setAgentBalanceThreshold(
+      amount,
+      platform,
+      failures.length || !availableBalances.length ? null : Math.min(...availableBalances)
+    );
     if (failures.length) {
       setAgentBalanceError(host, platform);
       reportAgentBalanceError(
@@ -9588,6 +9693,7 @@
     label.title = "Ganamos: actualizando...";
     amount.title = label.title;
     amount.textContent = "Actualizando...";
+    setAgentBalanceThreshold(amount, "ganamos", null);
     try {
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
       if (destinations.length) {
@@ -9611,6 +9717,7 @@
       label.title = `Ganamos: $${formatCurrency(Number(response.balance))}`;
       amount.title = label.title;
       amount.textContent = `$${formatCurrency(Number(response.balance))}`;
+      setAgentBalanceThreshold(amount, "ganamos", Number(response.balance));
     } catch (error) {
       if (platformOutageConfig.ganamos) {
         setAgentBalanceUnavailable(host, "ganamos");
@@ -9620,6 +9727,7 @@
       amount.classList.add("agent-balance-error");
       amount.title = label.title;
       amount.textContent = "Error";
+      setAgentBalanceThreshold(amount, "ganamos", null);
       const message = error.message || "Error al consultar el balance.";
       setAgentBalanceError(host, "ganamos", message);
       reportAgentBalanceError("ganamos", message);
@@ -9648,6 +9756,7 @@
     label.title = "MultiPanel: actualizando...";
     amount.title = label.title;
     amount.textContent = "Actualizando...";
+    setAgentBalanceThreshold(amount, "multipanel", null);
     try {
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
       if (destinations.length) {
@@ -9671,6 +9780,7 @@
       label.title = `MultiPanel: $${formatCurrency(Number(response.balance))}`;
       amount.title = label.title;
       amount.textContent = `$${formatCurrency(Number(response.balance))}`;
+      setAgentBalanceThreshold(amount, "multipanel", Number(response.balance));
     } catch (error) {
       if (platformOutageConfig.multipanel) {
         setAgentBalanceUnavailable(host, "multipanel");
@@ -9680,6 +9790,7 @@
       amount.classList.add("agent-balance-error");
       amount.title = label.title;
       amount.textContent = "Error";
+      setAgentBalanceThreshold(amount, "multipanel", null);
       const message = error.message || "Error al consultar el balance.";
       setAgentBalanceError(host, "multipanel", message);
       reportAgentBalanceError("multipanel", message);

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
+const { validateAgentBalanceThresholds: validateStoredAgentBalanceThresholds } = require("../server");
 
 function createOptionsContext(storage, fetchImpl = fetch) {
   const elements = new Map();
@@ -219,6 +220,65 @@ test("legacy suffix options normalize comma-separated letters and reject conflic
     () => vm.runInContext('validateLegacySuffixes("f", "y", "r, x", "x")', context),
     /no repetirse/
   );
+});
+
+test("agent balance alert thresholds load, save, and reject unordered values", async () => {
+  const { context, elements, handlers } = createOptionsContext({
+    agentBalanceThresholds: {
+      ganamos: { yellow: 1000, orange: 500, red: 100 },
+      multipanel: { yellow: 2000, orange: 1000, red: 250 }
+    }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(elements.get("#ganamosBalanceYellow").value, "1000");
+  assert.equal(elements.get("#multiPanelBalanceRed").value, "250");
+
+  for (const selector of [
+    "#ganamosBalanceYellow", "#ganamosBalanceOrange", "#ganamosBalanceRed",
+    "#multiPanelBalanceYellow", "#multiPanelBalanceOrange", "#multiPanelBalanceRed"
+  ]) {
+    elements.get(selector).value = "0";
+  }
+  elements.get("#ganamosBalanceYellow").value = "3000";
+  elements.get("#ganamosBalanceOrange").value = "1500";
+  elements.get("#ganamosBalanceRed").value = "500";
+  elements.get("#multiPanelBalanceYellow").value = "4000";
+  elements.get("#multiPanelBalanceOrange").value = "2000";
+  elements.get("#multiPanelBalanceRed").value = "1000";
+  elements.get("#role").value = "standalone";
+  elements.get("#ganamosUserId").value = "38175478";
+  elements.get("#ganamosSuffix").value = "f";
+  elements.get("#multiPanelSuffix").value = "y";
+  elements.get("#defaultWithdrawalLimit").value = "150000";
+  await handlers.get("#settings:submit")({ preventDefault() {} });
+
+  const saved = JSON.parse(vm.runInContext(
+    "JSON.stringify(mockStorage.agentBalanceThresholds)",
+    context
+  ));
+  assert.deepEqual(saved, {
+    ganamos: { yellow: 3000, orange: 1500, red: 500 },
+    multipanel: { yellow: 4000, orange: 2000, red: 1000 }
+  });
+
+  elements.get("#ganamosBalanceOrange").value = "3500";
+  await handlers.get("#settings:submit")({ preventDefault() {} });
+  assert.match(elements.get("#status").textContent, /amarillo debe ser mayor/);
+});
+
+test("profile API threshold validation allows disabled thresholds and rejects invalid ordering", () => {
+  assert.equal(validateStoredAgentBalanceThresholds({
+    ganamos: { yellow: 0, orange: 0, red: 0 },
+    multipanel: { yellow: 300, orange: 200, red: 100 }
+  }), true);
+  assert.equal(validateStoredAgentBalanceThresholds({
+    ganamos: { yellow: 100, orange: 200, red: 50 },
+    multipanel: { yellow: 300, orange: 200, red: 100 }
+  }), false);
+  assert.equal(validateStoredAgentBalanceThresholds({
+    ganamos: { yellow: 100, orange: 50, red: 10 },
+    multipanel: { yellow: 300, orange: 200, red: "100" }
+  }), false);
 });
 
 test("saving the single Caja connection migrates the previously selected environment", async () => {

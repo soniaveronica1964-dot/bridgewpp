@@ -241,7 +241,8 @@ function buildReport(payload) {
       "userCreationPassword", "remoteCreateDestinations",
       "multiPanelSession", "activeBonusConfig", "hiddenAdvertisingProfiles", "contactFlowCounters",
       "contactVisualTags",
-      "agentBalanceView", "agentBalancesMinimized", "platformOutageConfig"
+      "agentBalanceView", "agentBalancesMinimized", "platformOutageConfig",
+      "agentBalanceThresholds"
     ].includes(entry.key) && !isUserAccountSettingKey(entry.key)) {
       unknownKeyCount++;
     }
@@ -360,6 +361,7 @@ const PROFILE_SETTING_KEYS = new Set([
   "activeBonusConfig",
   "hiddenAdvertisingProfiles",
   "platformOutageConfig",
+  "agentBalanceThresholds",
   "agentBalanceView",
   "agentBalancesMinimized"
 ]);
@@ -429,6 +431,25 @@ function validateUserAccountSettingValue(key, value) {
   }
   return parsed.setting === "userRelatedContacts" &&
     typeof value === "string" && value.length <= 1200;
+}
+
+function validateAgentBalanceThresholds(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+    Object.keys(value).some((platform) => !["ganamos", "multipanel"].includes(platform))) {
+    return false;
+  }
+  return ["ganamos", "multipanel"].every((platform) => {
+    const thresholds = value[platform];
+    if (!thresholds || typeof thresholds !== "object" || Array.isArray(thresholds) ||
+      Object.keys(thresholds).some((level) => !["yellow", "orange", "red"].includes(level)) ||
+      ["yellow", "orange", "red"].some((level) =>
+        typeof thresholds[level] !== "number" ||
+        !Number.isFinite(thresholds[level]) || thresholds[level] < 0)) {
+      return false;
+    }
+    return thresholds.yellow === 0 && thresholds.orange === 0 && thresholds.red === 0 ||
+      thresholds.yellow > thresholds.orange && thresholds.orange > thresholds.red;
+  });
 }
 
 function stateScope(key) {
@@ -800,6 +821,10 @@ async function writeExtensionState(pool, config, identity, changes, removes, exp
       Object.keys(platformOutageConfig).some((key) =>
         !["ganamos", "multipanel"].includes(key)))) {
     throw new ApiError(400, "invalid_state", "La configuración de plataformas caídas no es válida.");
+  }
+  if (Object.hasOwn(changes, "agentBalanceThresholds") &&
+    !validateAgentBalanceThresholds(changes.agentBalanceThresholds)) {
+    throw new ApiError(400, "invalid_state", "La configuración de umbrales de balance no es válida.");
   }
   if (sharedWrite && expectedRevision === undefined) {
     throw new ApiError(428, "state_revision_required", "Las escrituras compartidas requieren la revisión leída para evitar sobrescrituras.");
@@ -3420,6 +3445,7 @@ module.exports = {
   mergeContactFlowCounterSnapshots,
   normalizeArgentinaPhone,
   validateUserAccountSettingValue,
+  validateAgentBalanceThresholds,
   validateCounterSnapshot,
   validateDestinations
 };

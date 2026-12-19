@@ -3,251 +3,980 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
     <title>Configuración de la extensión</title>
     <style>
-      body {
-        max-width: 620px;
-        margin: 32px auto;
-        padding: 0 18px;
-        color: #202124;
-        font: 14px/1.5 Arial, sans-serif;
+      :root {
+        color-scheme: dark;
+        font-family: Inter, "Segoe UI", Arial, sans-serif;
+        background: #0b1020;
+        color: #e8edf7;
+        --surface: rgba(18, 26, 45, 0.94);
+        --surface-soft: #111a2e;
+        --border: #293650;
+        --border-strong: #3a4b69;
+        --text-muted: #9aa8bd;
+        --accent: #9c8cff;
+        --accent-strong: #7665ec;
+        --focus: rgba(156, 140, 255, 0.3);
       }
-      h1 { font-size: 22px; }
-      h2 { margin-top: 28px; font-size: 18px; }
-      label { display: block; margin: 18px 0 6px; font-weight: 600; }
-      select, input, button { box-sizing: border-box; width: 100%; padding: 9px; font: inherit; }
-      .hint { color: #5f6368; }
-      fieldset { margin: 18px 0; padding: 0 14px 14px; border: 1px solid #dadce0; border-radius: 8px; }
-      legend { padding: 0 6px; font-weight: 600; }
-      #status { min-height: 1.5em; margin-top: 12px; }
-      #backupStatus { min-height: 1.5em; margin-top: 12px; }
-      #importStatus { min-height: 1.5em; margin-top: 12px; }
-      #importPreview { padding: 12px; border: 1px solid #dadce0; border-radius: 8px; }
-      #importPreview[hidden] { display: none; }
-      button { margin-top: 12px; cursor: pointer; }
-      .toggle-row { display: flex; align-items: center; gap: 10px; }
-      .toggle-row input { width: auto; }
+
+      * { box-sizing: border-box; }
+
+      html { scroll-behavior: smooth; }
+
+      body {
+        min-width: 320px;
+        margin: 0;
+        padding: 38px 24px 64px;
+        background:
+          radial-gradient(ellipse at 12% 0%, rgba(86, 75, 166, 0.2), transparent 34rem),
+          radial-gradient(ellipse at 92% 18%, rgba(41, 104, 151, 0.13), transparent 32rem),
+          #0b1020;
+        color: #e8edf7;
+        font-size: 14px;
+        line-height: 1.55;
+      }
+
+      .page-shell {
+        width: min(100%, 1040px);
+        margin: 0 auto;
+      }
+
+      .page-header { margin-bottom: 24px; }
+
+      .eyebrow {
+        margin: 0 0 8px;
+        color: #b6aaff;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 0;
+        color: #f5f7ff;
+        font-size: clamp(26px, 4vw, 34px);
+        font-weight: 700;
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+      }
+
+      h2 {
+        margin: 0;
+        color: #f0f3fb;
+        font-size: 18px;
+        font-weight: 650;
+        letter-spacing: -0.015em;
+      }
+
+      h3 {
+        margin: 0;
+        color: #e9edfa;
+        font-size: 14px;
+        font-weight: 650;
+      }
+
+      p { margin: 0; }
+
+      .page-intro {
+        max-width: 740px;
+        margin-top: 10px;
+        color: var(--text-muted);
+      }
+
+      .page-nav {
+        position: sticky;
+        top: 10px;
+        z-index: 5;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 22px 0;
+        padding: 9px;
+        border: 1px solid rgba(58, 75, 105, 0.8);
+        border-radius: 14px;
+        background: rgba(12, 18, 33, 0.88);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+        backdrop-filter: blur(14px);
+      }
+
+      .page-nav a {
+        padding: 7px 12px;
+        border-radius: 9px;
+        color: #c4cce0;
+        font-size: 12px;
+        font-weight: 600;
+        text-decoration: none;
+        transition: background 140ms ease, color 140ms ease;
+      }
+
+      .page-nav a:hover,
+      .page-nav a:focus-visible {
+        outline: none;
+        background: #202b45;
+        color: #fff;
+      }
+
+      .page-nav a::before {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        margin-right: 7px;
+        border-radius: 50%;
+        background: var(--nav-accent);
+        content: "";
+      }
+
+      .page-nav a:nth-child(1) { --nav-accent: #b19cff; }
+      .page-nav a:nth-child(2) { --nav-accent: #73baff; }
+      .page-nav a:nth-child(3) { --nav-accent: #d29aff; }
+      .page-nav a:nth-child(4) { --nav-accent: #76db9d; }
+
+      .surface {
+        overflow: hidden;
+        margin: 0 0 18px;
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        background: var(--surface);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
+        scroll-margin-top: 92px;
+      }
+
+      [data-accent="profile"] {
+        --section-accent: #b19cff;
+        --section-wash: rgba(177, 156, 255, 0.11);
+      }
+
+      [data-accent="platforms"] {
+        --section-accent: #67c8f3;
+        --section-wash: rgba(103, 200, 243, 0.11);
+      }
+
+      [data-accent="balance"] {
+        --section-accent: #ffc56b;
+        --section-wash: rgba(255, 197, 107, 0.11);
+      }
+
+      [data-accent="remote"] {
+        --section-accent: #63d7b3;
+        --section-wash: rgba(99, 215, 179, 0.11);
+      }
+
+      [data-accent="caja"] {
+        --section-accent: #73baff;
+        --section-wash: rgba(115, 186, 255, 0.11);
+      }
+
+      [data-accent="backup"] {
+        --section-accent: #d29aff;
+        --section-wash: rgba(210, 154, 255, 0.11);
+      }
+
+      [data-accent="import"] {
+        --section-accent: #76db9d;
+        --section-wash: rgba(118, 219, 157, 0.11);
+      }
+
+      [data-accent="connection"] {
+        --section-accent: #72c4ff;
+        --section-wash: rgba(114, 196, 255, 0.1);
+      }
+
+      [data-accent="restore"] {
+        --section-accent: #91dda7;
+        --section-wash: rgba(145, 221, 167, 0.1);
+      }
+
+      .settings-group {
+        padding: 26px 28px;
+        scroll-margin-top: 92px;
+      }
+
+      .settings-group[data-accent] { position: relative; }
+
+      .settings-group[data-accent]::before {
+        position: absolute;
+        top: 25px;
+        bottom: 25px;
+        left: 0;
+        width: 3px;
+        border-radius: 0 3px 3px 0;
+        background: var(--section-accent);
+        content: "";
+        opacity: 0.85;
+      }
+
+      .settings-group[data-accent] .section-number {
+        border-color: var(--section-wash);
+        background: var(--section-wash);
+        color: var(--section-accent);
+      }
+
+      .settings-group[data-accent] .section-heading h2,
+      .settings-group[data-accent] > h3 {
+        color: var(--section-accent);
+      }
+
+      .surface[data-accent] { border-top: 2px solid var(--section-accent); }
+
+      .surface[data-accent] > .card-body > .section-heading h2,
+      .surface[data-accent] > .card-body > .section-heading .section-number {
+        color: var(--section-accent);
+      }
+
+      .surface[data-accent] > .card-body > .section-heading .section-number {
+        border-color: var(--section-wash);
+        background: var(--section-wash);
+      }
+
+      .settings-group + .settings-group {
+        border-top: 1px solid rgba(58, 75, 105, 0.55);
+      }
+
+      .section-heading {
+        display: flex;
+        align-items: flex-start;
+        gap: 13px;
+        margin-bottom: 20px;
+      }
+
+      .section-number {
+        display: grid;
+        flex: 0 0 30px;
+        width: 30px;
+        height: 30px;
+        place-items: center;
+        border: 1px solid rgba(156, 140, 255, 0.3);
+        border-radius: 10px;
+        background: rgba(156, 140, 255, 0.1);
+        color: #b7aaff;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .section-heading p {
+        margin-top: 3px;
+        color: var(--text-muted);
+        font-size: 12px;
+      }
+
+      .field-grid,
+      .threshold-grid,
+      .remote-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 20px;
+      }
+
+      .field-grid > .wide { grid-column: 1 / -1; }
+
+      label {
+        display: block;
+        margin: 15px 0 6px;
+        color: #dce3f2;
+        font-size: 12px;
+        font-weight: 650;
+      }
+
+      .field-grid > div > label:first-child,
+      fieldset label:first-of-type { margin-top: 0; }
+
+      input,
+      select,
+      button {
+        font: inherit;
+      }
+
+      input:not([type="checkbox"]),
+      select {
+        display: block;
+        width: 100%;
+        min-height: 42px;
+        padding: 9px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        outline: none;
+        background: #0c1426;
+        color: #eef2fb;
+        transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+      }
+
+      input::placeholder { color: #68758c; }
+
+      input:focus,
+      select:focus {
+        border-color: var(--accent);
+        background: #101a30;
+        box-shadow: 0 0 0 3px var(--focus);
+      }
+
+      input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        margin: 0 8px 0 0;
+        accent-color: var(--accent-strong);
+        vertical-align: -3px;
+      }
+
+      .hint {
+        margin-top: 7px;
+        color: var(--text-muted);
+        font-size: 12px;
+        line-height: 1.55;
+      }
+
+      #hint:empty { display: none; }
+
+      fieldset {
+        min-width: 0;
+        margin: 0;
+        padding: 17px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: rgba(12, 19, 34, 0.58);
+      }
+
+      legend {
+        padding: 0 7px;
+        color: #e3e8f4;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .threshold-platform {
+        border-color: #35415d;
+        background: linear-gradient(145deg, rgba(28, 37, 61, 0.72), rgba(13, 21, 37, 0.8));
+      }
+
+      fieldset.platform-ganamos {
+        --platform-accent: #bd9cff;
+        --platform-wash: rgba(189, 156, 255, 0.1);
+        --platform-border: rgba(189, 156, 255, 0.32);
+      }
+
+      fieldset.platform-multipanel {
+        --platform-accent: #70cffa;
+        --platform-wash: rgba(112, 207, 250, 0.1);
+        --platform-border: rgba(112, 207, 250, 0.32);
+      }
+
+      fieldset.platform-ganamos,
+      fieldset.platform-multipanel {
+        border-color: var(--platform-border);
+        background: linear-gradient(145deg, var(--platform-wash), rgba(13, 21, 37, 0.8));
+      }
+
+      fieldset.platform-ganamos legend,
+      fieldset.platform-multipanel legend {
+        color: var(--platform-accent);
+      }
+
+      .threshold-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .threshold-grid label {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin: 0 0 8px;
+        white-space: nowrap;
+      }
+
+      .level-dot {
+        flex: 0 0 8px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+      }
+
+      .level-yellow { background: #ffd54f; }
+      .level-orange { background: #ff9a3c; }
+      .level-red { background: #ff5b5b; }
+
+      .subsection-title { margin: 0 0 13px; }
+      .balance-hint,
+      .remote-info { margin: 0 0 15px; }
+      .balance-limit-grid { margin-top: 20px; }
+
+      .disclosure {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: rgba(12, 19, 34, 0.46);
+      }
+
+      .disclosure > summary {
+        padding: 14px 16px;
+        color: #e5eafb;
+        font-weight: 650;
+        cursor: pointer;
+        list-style-position: inside;
+      }
+
+      .disclosure > summary::marker { color: var(--accent); }
+      .disclosure[open] > summary { border-bottom: 1px solid var(--border); }
+      .disclosure-body { padding: 16px; }
+      .remote-grid { gap: 14px; }
+      .remote-card { padding: 16px; }
+
+      button {
+        min-height: 42px;
+        padding: 9px 15px;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        background: #202b43;
+        color: #eef2fb;
+        font-weight: 650;
+        cursor: pointer;
+        transition: transform 120ms ease, background 140ms ease, border-color 140ms ease;
+      }
+
+      button:hover:not(:disabled) {
+        border-color: #65779a;
+        background: #2a3855;
+      }
+
+      button:active:not(:disabled) { transform: translateY(1px); }
+      button:disabled { cursor: not-allowed; opacity: 0.55; }
+
+      .primary-button {
+        border-color: transparent;
+        background: linear-gradient(135deg, #8272f2, #6558d7);
+        color: white;
+        box-shadow: 0 7px 18px rgba(101, 88, 215, 0.2);
+      }
+
+      .primary-button:hover:not(:disabled) {
+        border-color: transparent;
+        background: linear-gradient(135deg, #9385ff, #7669e8);
+      }
+
+      .form-actions {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 20px 28px 24px;
+        border-top: 1px solid rgba(58, 75, 105, 0.55);
+        background: rgba(11, 17, 31, 0.55);
+      }
+
+      .form-actions p { flex: 1; }
+      .action-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+      .action-row button { margin: 0; }
+      .status {
+        min-height: 1.5em;
+        margin-top: 12px;
+        color: #c4cee0;
+        font-size: 12px;
+      }
+
+      #status,
+      #backupStatus,
+      #importStatus,
+      #cajaSyncStatus,
+      #connectionStatus,
+      #emptyEnrollmentStatus,
+      #cajaConnectionStatus { min-height: 1.5em; }
+
+      #importPreview {
+        margin-top: 12px;
+        padding: 14px;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        background: #0d1629;
+      }
+
+      #importPreview[hidden],
       .caja-environment[hidden] { display: none; }
+
+      .inline-confirmation {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-top: 16px;
+        color: #cbd4e5;
+        font-size: 12px;
+      }
+
+      .card-body { padding: 25px 28px 28px; }
+      .card-body > .section-heading { margin-bottom: 18px; }
+      .card-body > .hint { margin: 0 0 17px; }
+      .caja-environment { padding: 18px; }
+      .caja-environment button { margin-top: 14px; }
+
+      @media (max-width: 680px) {
+        body { padding: 24px 14px 42px; }
+        .settings-group,
+        .card-body { padding: 21px 18px; }
+        .form-actions { align-items: stretch; flex-direction: column; padding: 18px; }
+        .form-actions button { width: 100%; }
+        .threshold-grid { grid-template-columns: 1fr; gap: 14px; }
+      }
+
+      @media (max-width: 480px) {
+        .field-grid,
+        .remote-grid { grid-template-columns: 1fr; }
+        .field-grid > .wide { grid-column: auto; }
+        .page-nav { top: 6px; gap: 3px; padding: 6px; }
+        .page-nav a { padding: 7px 9px; font-size: 11px; }
+        .section-heading { gap: 10px; }
+        .section-number { flex-basis: 27px; width: 27px; height: 27px; }
+        .action-row { flex-direction: column; }
+        .action-row button { width: 100%; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        *,
+        *::before,
+        *::after {
+          scroll-behavior: auto !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
     </style>
   </head>
   <body>
-    <h1>Configuración de la extensión</h1>
-    <p>Elegí cómo se conectará este perfil de Chrome a las plataformas.</p>
-    <p class="hint">Solo se guarda en el almacenamiento local de Chrome un UUID aleatorio para distinguir este perfil y seleccionar sus credenciales protegidas con DPAPI. La configuración, las sesiones y los movimientos se guardan en PostgreSQL.</p>
-    <form id="settings">
-      <label for="role">Modo de este perfil</label>
-      <select id="role" name="role">
-        <option value="standalone">Independiente (usa las sesiones de este perfil)</option>
-        <option value="primary">Principal (atiende solicitudes de otros perfiles)</option>
-        <option value="secondary">Secundario (envía solicitudes al principal)</option>
-      </select>
-      <label for="ganamosUserId">ID de agente Ganamos</label>
-      <input id="ganamosUserId" name="ganamosUserId" type="text" inputmode="numeric" pattern="[0-9]+" required>
-      <p class="hint">Se usa para buscar usuarios en Ganamos. Si usás el puente, configurá el ID en el perfil Principal. Valor predeterminado: 38175478.</p>
-      <label for="token">Código de emparejamiento</label>
-      <input id="token" name="token" type="password" autocomplete="off" spellcheck="false">
-      <p id="hint" class="hint"></p>
-      <label for="ganamosSuffix">Letra final de usuario Ganamos</label>
-      <input id="ganamosSuffix" name="ganamosSuffix" type="text" maxlength="1" pattern="[A-Za-z]" required>
-      <label for="ganamosLegacySuffixes">Letras antiguas de Ganamos</label>
-      <input id="ganamosLegacySuffixes" name="ganamosLegacySuffixes" type="text"
-        pattern="[A-Za-z](\s*,\s*[A-Za-z])*" placeholder="n, t">
-      <label for="multiPanelSuffix">Letra final de usuario MultiPanel</label>
-      <input id="multiPanelSuffix" name="multiPanelSuffix" type="text" maxlength="1" pattern="[A-Za-z]" required>
-      <label for="multiPanelLegacySuffixes">Letras antiguas de MultiPanel</label>
-      <input id="multiPanelLegacySuffixes" name="multiPanelLegacySuffixes" type="text"
-        pattern="[A-Za-z](\s*,\s*[A-Za-z])*" placeholder="z, w, p, b">
-      <p class="hint">Separá las letras antiguas con comas. Se reconocen solo las letras finales configuradas para cada plataforma; las antiguas predeterminadas son n, t para Ganamos y z, w, p, b para MultiPanel. Configurá los mismos sufijos en todos los perfiles emparejados.</p>
-      <label for="userCreationPassword">Contraseña automática para nuevos usuarios</label>
-      <input id="userCreationPassword" name="userCreationPassword" type="password" autocomplete="new-password">
-      <p class="hint">El perfil que ejecuta el alta usa esta contraseña para Ganamos y MultiPanel, también para solicitudes de perfiles secundarios.</p>
-      <label for="defaultWithdrawalLimit">Monto máximo de retiro predeterminado</label>
-      <input id="defaultWithdrawalLimit" name="defaultWithdrawalLimit" type="number"
-        min="0" step="0.01" inputmode="decimal" required>
-      <p class="hint">Valor usado por los usuarios que todavía no tengan un límite individual configurado en el chat. Valor predeterminado: $150.000.</p>
-      <h2>Destinos de creación remota de este perfil Chrome (opcional)</h2>
-      <p class="hint">Esta lista es privada de este perfil Chrome; otros perfiles no la heredan. En cada PC destino, habilitá “Permitir altas remotas” en el menú del bridge. Configurá aquí su dirección privada, el remoteCreateToken de credentials.json y los sufijos de esa PC. Permití el puerto 32146 en el firewall solo para redes privadas.</p>
-      <fieldset>
-        <legend>Destino 1</legend>
-        <label for="remoteName1">Nombre visible</label>
-        <input id="remoteName1" autocomplete="off">
-        <label for="remoteUrl1">Dirección (por ejemplo, http://192.168.1.6:32146)</label>
-        <input id="remoteUrl1" inputmode="url" autocomplete="url">
-        <label for="remoteToken1">Código de creación remota</label>
-        <input id="remoteToken1" type="password" autocomplete="off" spellcheck="false">
-        <label for="remoteGanamosSuffix1">Sufijo Ganamos de esta PC</label>
-        <input id="remoteGanamosSuffix1" maxlength="1" pattern="[A-Za-z]">
-        <label for="remoteMultiPanelSuffix1">Sufijo MultiPanel de esta PC</label>
-        <input id="remoteMultiPanelSuffix1" maxlength="1" pattern="[A-Za-z]">
-      </fieldset>
-      <fieldset>
-        <legend>Destino 2</legend>
-        <label for="remoteName2">Nombre visible</label>
-        <input id="remoteName2" autocomplete="off">
-        <label for="remoteUrl2">Dirección (por ejemplo, http://192.168.1.18:32146)</label>
-        <input id="remoteUrl2" inputmode="url" autocomplete="url">
-        <label for="remoteToken2">Código de creación remota</label>
-        <input id="remoteToken2" type="password" autocomplete="off" spellcheck="false">
-        <label for="remoteGanamosSuffix2">Sufijo Ganamos de esta PC</label>
-        <input id="remoteGanamosSuffix2" maxlength="1" pattern="[A-Za-z]">
-        <label for="remoteMultiPanelSuffix2">Sufijo MultiPanel de esta PC</label>
-        <input id="remoteMultiPanelSuffix2" maxlength="1" pattern="[A-Za-z]">
-      </fieldset>
-      <fieldset>
-        <legend>Destino 3</legend>
-        <label for="remoteName3">Nombre visible</label>
-        <input id="remoteName3" autocomplete="off">
-        <label for="remoteUrl3">Dirección (por ejemplo, http://192.168.1.X:32146)</label>
-        <input id="remoteUrl3" inputmode="url" autocomplete="url">
-        <label for="remoteToken3">Código de creación remota</label>
-        <input id="remoteToken3" type="password" autocomplete="off" spellcheck="false">
-        <label for="remoteGanamosSuffix3">Sufijo Ganamos de esta PC</label>
-        <input id="remoteGanamosSuffix3" maxlength="1" pattern="[A-Za-z]">
-        <label for="remoteMultiPanelSuffix3">Sufijo MultiPanel de esta PC</label>
-        <input id="remoteMultiPanelSuffix3" maxlength="1" pattern="[A-Za-z]">
-      </fieldset>
-      <button type="submit">Guardar configuración</button>
-      <p id="status" role="status" aria-live="polite"></p>
-    </form>
-    <section aria-labelledby="cajaSyncHeading">
-      <h2 id="cajaSyncHeading">Sincronización automática con Caja</h2>
-      <p class="hint">
-        Configurá aquí una sola conexión de Caja para este perfil de Chrome.
-        Los interruptores de bonos y fichas se administran desde la configuración de WhatsApp
-        y se heredan del perfil principal mediante el bridge.
-      </p>
-      <form id="cajaSyncSettings">
-        <fieldset class="caja-environment">
-          <legend>Conexión de Caja</legend>
-          <label for="cajaUrl">URL del proyecto Supabase</label>
-          <input id="cajaUrl" type="url" inputmode="url"
-            placeholder="https://proyecto.supabase.co" autocomplete="url">
-          <label for="cajaKey">Clave pública anon/publishable</label>
-          <input id="cajaKey" type="password" autocomplete="off" spellcheck="false">
-          <button type="button" id="testCajaConnection">
-            Probar conexión y cargar cajas/plataformas
-          </button>
-          <p id="cajaConnectionStatus" role="status" aria-live="polite"></p>
-          <label for="cajaBox">Caja</label>
-          <select id="cajaBox">
-            <option value="">Primero probá la conexión</option>
-          </select>
-          <label for="cajaGanamos">Plataforma Caja para Ganamos</label>
-          <select id="cajaGanamos" disabled>
-            <option value="">Seleccioná una caja</option>
-          </select>
-          <label for="cajaMultiPanel">Plataforma Caja para MultiPanel</label>
-          <select id="cajaMultiPanel" disabled>
-            <option value="">Seleccioná una caja</option>
-          </select>
-        </fieldset>
-        <p class="hint">
-          La clave se guarda localmente en este perfil de Chrome. Usá únicamente
-          una clave pública; nunca ingreses una clave service_role. La sincronización
-          utiliza únicamente esta conexión y la caja seleccionada.
+    <div class="page-shell">
+      <header class="page-header">
+        <p class="eyebrow">BridgeWPP · Ajustes</p>
+        <h1>Configuración de la extensión</h1>
+        <p class="page-intro">
+          Organizá la conexión de este perfil, las plataformas y las herramientas de respaldo.
+          La configuración, las sesiones y los movimientos se guardan en PostgreSQL.
+          En Chrome solo se conserva un UUID aleatorio para identificar el perfil y proteger
+          sus credenciales con DPAPI.
         </p>
-        <button type="submit">Guardar conexión de Caja</button>
-        <p id="cajaSyncStatus" role="status" aria-live="polite"></p>
-      </form>
-    </section>
-    <section aria-labelledby="backupHeading">
-      <h2 id="backupHeading">Respaldo de este perfil Chrome</h2>
-      <p class="hint">
-        Exporta toda la información de este perfil, incluidos movimientos
-        asociados a contactos, contadores, configuraciones y secretos. El archivo
-        se cifra con una frase de contraseña. Los demás perfiles de Chrome no se
-        incluyen.
-      </p>
-      <form id="backupForm">
-        <label for="backupLabel">Etiqueta del archivo (opcional)</label>
-        <input id="backupLabel" type="text" maxlength="40" autocomplete="off"
-          placeholder="por ejemplo perfil-principal">
-        <p class="hint">La etiqueta queda visible en el nombre del archivo; no incluyas contraseñas ni datos personales.</p>
-        <label for="backupPassphrase">Frase de contraseña del respaldo</label>
-        <input id="backupPassphrase" type="password" autocomplete="new-password"
-          minlength="16" maxlength="1024" required>
-        <label for="backupPassphraseConfirm">Repetí la frase de contraseña</label>
-        <input id="backupPassphraseConfirm" type="password" autocomplete="new-password"
-          minlength="16" maxlength="1024" required>
-        <p class="hint">
-          Usá al menos 16 caracteres y guardá la frase por separado. Si la perdés,
-          no se podrá recuperar el contenido del archivo. Se admiten payloads de
-          hasta 64 MiB, archivos finales de hasta 96 MiB y 100 000 claves.
-        </p>
-        <button id="exportBackup" type="submit">Exportar perfil cifrado</button>
-        <p id="backupStatus" role="status" aria-live="polite"></p>
-      </form>
-    </section>
-    <section aria-labelledby="importHeading">
-      <h2 id="importHeading">Importar respaldo y conectar este perfil a PostgreSQL</h2>
-      <p class="hint">
-        La extensión se conecta a la API HTTPS de la PC que aloja PostgreSQL;
-        todos los perfiles y computadoras usan esa misma dirección privada de la
-        LAN. Chrome debe confiar en el certificado TLS. Nunca abras el puerto
-        SQL: solo la API debe ser accesible desde la red.
-      </p>
-      <p class="hint">
-        La vista previa requiere cargar primero los datos al staging cifrado
-        temporal. Esto no cambia los datos funcionales; si no vas a confirmar,
-        usá “Descartar” para eliminar ese staging.
-      </p>
-      <p class="hint">
-        Instalá primero el host nativo de Windows de esta extensión. Guarda las
-        credenciales por perfil Chrome cifradas con DPAPI; los datos funcionales
-        se leen y escriben en PostgreSQL.
-      </p>
-      <form id="importForm">
-        <label for="dataApiOrigin">Origen HTTPS de la API PostgreSQL en la LAN</label>
-      <input id="dataApiOrigin" type="url" placeholder="https://IP-privada:3443"
-        autocomplete="off" required>
-        <button id="reconnectDataApi" type="button">Verificar y actualizar conexión</button>
-        <p class="hint">
-          Para cambiar la dirección de un perfil ya enrolado, verifica primero
-          el certificado TLS y la identidad del mismo servidor y espacio de trabajo.
-          No importa ni modifica datos.
-        </p>
-        <p id="connectionStatus" role="status" aria-live="polite"></p>
-        <p class="hint">
-          Si esta instalación empieza vacía y no tenés un respaldo, enrolá el
-          perfil sin importar datos. Necesitás el origen HTTPS, el nombre del
-          dispositivo y un código temporal de enrolamiento.
-        </p>
-        <button id="enrollEmptyProfile" type="button">Enrolar perfil vacío sin importar respaldo</button>
-        <p id="emptyEnrollmentStatus" role="status" aria-live="polite"></p>
-        <label for="importFile">Archivo de respaldo cifrado</label>
-        <input id="importFile" type="file" accept="application/json,.json" required>
-        <label for="importPassphrase">Frase de contraseña del respaldo</label>
-        <input id="importPassphrase" type="password" autocomplete="current-password"
-          minlength="16" maxlength="1024" required>
-        <label for="dataDeviceName">Nombre de esta PC/perfil para el enrolamiento</label>
-        <input id="dataDeviceName" type="text" maxlength="120" autocomplete="off">
-        <label for="dataEnrollmentCode">Código temporal de enrolamiento</label>
-        <input id="dataEnrollmentCode" type="password" autocomplete="off"
-          spellcheck="false">
-        <p class="hint">
-          El código lo genera el administrador para este perfil. Se usa una vez
-          y no se guarda;           La credencial revocable emitida por el servidor se almacena cifrada
-          con DPAPI en Windows, separada por perfil Chrome.
-        </p>
-        <label>
-          <input id="confirmDifferentExtension" type="checkbox" style="width:auto">
-          Confirmo importar aunque el respaldo provenga de otro ID de extensión
-        </label>
-        <button id="previewImport" type="submit">Descifrar, validar y preparar vista previa</button>
-        <div id="importPreview" hidden></div>
-        <label id="sharedDecisionLabel" for="sharedDataDecision" hidden>
-          Decisión explícita para datos compartidos
-        </label>
-        <select id="sharedDataDecision" hidden></select>
-        <button id="commitImport" type="button" hidden disabled>
-          Confirmar importación a PostgreSQL
-        </button>
-        <button id="discardImport" type="button" hidden>
-          Descartar importación sin confirmar
-        </button>
-        <p id="importStatus" role="status" aria-live="polite"></p>
-      </form>
-    </section>
+      </header>
+
+      <nav class="page-nav" aria-label="Secciones de configuración">
+        <a href="#profileSection">Perfil y plataformas</a>
+        <a href="#cajaSyncHeading">Caja</a>
+        <a href="#backupHeading">Respaldo</a>
+        <a href="#importHeading">Importar y conectar</a>
+      </nav>
+
+      <main>
+        <form id="settings" class="surface">
+          <section id="profileSection" class="settings-group" data-accent="profile" aria-labelledby="profileHeading">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">01</span>
+              <div>
+                <h2 id="profileHeading">Perfil y acceso</h2>
+                <p>Definí cómo trabaja esta instalación de Chrome y sus credenciales.</p>
+              </div>
+            </div>
+            <div class="field-grid">
+              <div>
+                <label for="role">Modo de este perfil</label>
+                <select id="role" name="role">
+                  <option value="standalone">Independiente (usa las sesiones de este perfil)</option>
+                  <option value="primary">Principal (atiende solicitudes de otros perfiles)</option>
+                  <option value="secondary">Secundario (envía solicitudes al principal)</option>
+                </select>
+              </div>
+              <div>
+                <label for="ganamosUserId">ID de agente Ganamos</label>
+                <input id="ganamosUserId" name="ganamosUserId" type="text"
+                  inputmode="numeric" pattern="[0-9]+" required>
+                <p class="hint">Se usa para buscar usuarios. Si usás el bridge, configurá este ID en el perfil principal. Predeterminado: 38175478.</p>
+              </div>
+              <div class="wide">
+                <label for="token">Código de emparejamiento</label>
+                <input id="token" name="token" type="password" autocomplete="off" spellcheck="false">
+                <p id="hint" class="hint"></p>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group" data-accent="platforms" aria-labelledby="usersHeading">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">02</span>
+              <div>
+                <h2 id="usersHeading">Usuarios y plataformas</h2>
+                <p>Configurá los sufijos reconocidos y la contraseña de altas automáticas.</p>
+              </div>
+            </div>
+            <div class="field-grid">
+              <fieldset class="platform-ganamos">
+                <legend>Ganamos</legend>
+                <label for="ganamosSuffix">Letra final de usuario</label>
+                <input id="ganamosSuffix" name="ganamosSuffix" type="text"
+                  maxlength="1" pattern="[A-Za-z]" required>
+                <label for="ganamosLegacySuffixes">Letras antiguas</label>
+                <input id="ganamosLegacySuffixes" name="ganamosLegacySuffixes" type="text"
+                  pattern="[A-Za-z](\s*,\s*[A-Za-z])*" placeholder="n, t">
+              </fieldset>
+              <fieldset class="platform-multipanel">
+                <legend>MultiPanel</legend>
+                <label for="multiPanelSuffix">Letra final de usuario</label>
+                <input id="multiPanelSuffix" name="multiPanelSuffix" type="text"
+                  maxlength="1" pattern="[A-Za-z]" required>
+                <label for="multiPanelLegacySuffixes">Letras antiguas</label>
+                <input id="multiPanelLegacySuffixes" name="multiPanelLegacySuffixes" type="text"
+                  pattern="[A-Za-z](\s*,\s*[A-Za-z])*" placeholder="z, w, p, b">
+              </fieldset>
+              <p class="hint wide">
+                Separá las letras antiguas con comas. Predeterminadas: n, t para Ganamos y
+                z, w, p, b para MultiPanel. Configurá los mismos sufijos en todos los perfiles
+                emparejados.
+              </p>
+              <div class="wide">
+                <label for="userCreationPassword">Contraseña automática para nuevos usuarios</label>
+                <input id="userCreationPassword" name="userCreationPassword" type="password"
+                  autocomplete="new-password">
+                <p class="hint">El perfil que ejecuta el alta usa esta contraseña en ambas plataformas, también para solicitudes secundarias.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group" data-accent="balance" aria-labelledby="balanceHeading">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">03</span>
+              <div>
+                <h2 id="balanceHeading">Balances y retiros</h2>
+                <p>Elegí cuándo avisar por saldos bajos y el límite de retiro predeterminado.</p>
+              </div>
+            </div>
+            <h3 class="subsection-title">Alertas de balance</h3>
+            <p class="hint balance-hint">
+              Los umbrales se aplican al balance propio que aparece arriba en WhatsApp.
+              Ordená los valores de mayor a menor: amarillo, naranja y rojo. Dejá los tres
+              en 0 para desactivar las alertas de esa plataforma.
+            </p>
+            <div class="field-grid">
+              <fieldset class="threshold-platform platform-ganamos">
+                <legend>Ganamos</legend>
+                <div class="threshold-grid">
+                  <div>
+                    <label for="ganamosBalanceYellow"><span class="level-dot level-yellow"></span>Amarillo</label>
+                    <input id="ganamosBalanceYellow" type="number" min="0" step="0.01"
+                      inputmode="decimal" value="0" aria-label="Umbral amarillo Ganamos">
+                  </div>
+                  <div>
+                    <label for="ganamosBalanceOrange"><span class="level-dot level-orange"></span>Naranja</label>
+                    <input id="ganamosBalanceOrange" type="number" min="0" step="0.01"
+                      inputmode="decimal" value="0" aria-label="Umbral naranja Ganamos">
+                  </div>
+                  <div>
+                    <label for="ganamosBalanceRed"><span class="level-dot level-red"></span>Rojo</label>
+                    <input id="ganamosBalanceRed" type="number" min="0" step="0.01"
+                      inputmode="decimal" value="0" aria-label="Umbral rojo Ganamos">
+                  </div>
+                </div>
+              </fieldset>
+              <fieldset class="threshold-platform platform-multipanel">
+                <legend>MultiPanel</legend>
+                <div class="threshold-grid">
+                  <div>
+                    <label for="multiPanelBalanceYellow"><span class="level-dot level-yellow"></span>Amarillo</label>
+                    <input id="multiPanelBalanceYellow" type="number" min="0" step="0.01"
+                      inputmode="decimal" value="0" aria-label="Umbral amarillo MultiPanel">
+                  </div>
+                  <div>
+                    <label for="multiPanelBalanceOrange"><span class="level-dot level-orange"></span>Naranja</label>
+                    <input id="multiPanelBalanceOrange" type="number" min="0" step="0.01"
+                      inputmode="decimal" value="0" aria-label="Umbral naranja MultiPanel">
+                  </div>
+                  <div>
+                    <label for="multiPanelBalanceRed"><span class="level-dot level-red"></span>Rojo</label>
+                    <input id="multiPanelBalanceRed" type="number" min="0" step="0.01"
+                      inputmode="decimal" value="0" aria-label="Umbral rojo MultiPanel">
+                  </div>
+                </div>
+              </fieldset>
+            </div>
+            <div class="field-grid balance-limit-grid">
+              <div>
+                <label for="defaultWithdrawalLimit">Monto máximo de retiro predeterminado</label>
+                <input id="defaultWithdrawalLimit" name="defaultWithdrawalLimit" type="number"
+                  min="0" step="0.01" inputmode="decimal" required>
+                <p class="hint">Se usa para los usuarios que no tengan un límite individual. Predeterminado: $150.000.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group" data-accent="remote" aria-labelledby="remoteHeading">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">04</span>
+              <div>
+                <h2 id="remoteHeading">Altas remotas <span class="hint">(opcional)</span></h2>
+                <p>Conectá otros equipos para crear usuarios desde este perfil.</p>
+              </div>
+            </div>
+            <details class="disclosure">
+              <summary>Configurar destinos remotos (hasta 3 equipos)</summary>
+              <div class="disclosure-body">
+                <p class="hint remote-info">
+                  Esta lista es privada de este perfil Chrome. En cada PC destino, habilitá
+                  “Permitir altas remotas” en el menú del bridge. Ingresá su dirección privada,
+                  el remoteCreateToken de credentials.json y los sufijos correspondientes.
+                  Permití el puerto 32146 solo en redes privadas.
+                </p>
+                <div class="remote-grid">
+                  <fieldset class="remote-card">
+                    <legend>Destino 1</legend>
+                    <label for="remoteName1">Nombre visible</label>
+                    <input id="remoteName1" autocomplete="off">
+                    <label for="remoteUrl1">Dirección</label>
+                    <input id="remoteUrl1" inputmode="url" autocomplete="url"
+                      placeholder="http://192.168.1.6:32146">
+                    <label for="remoteToken1">Código de creación remota</label>
+                    <input id="remoteToken1" type="password" autocomplete="off" spellcheck="false">
+                    <label for="remoteGanamosSuffix1">Sufijo Ganamos de esta PC</label>
+                    <input id="remoteGanamosSuffix1" maxlength="1" pattern="[A-Za-z]">
+                    <label for="remoteMultiPanelSuffix1">Sufijo MultiPanel de esta PC</label>
+                    <input id="remoteMultiPanelSuffix1" maxlength="1" pattern="[A-Za-z]">
+                  </fieldset>
+                  <fieldset class="remote-card">
+                    <legend>Destino 2</legend>
+                    <label for="remoteName2">Nombre visible</label>
+                    <input id="remoteName2" autocomplete="off">
+                    <label for="remoteUrl2">Dirección</label>
+                    <input id="remoteUrl2" inputmode="url" autocomplete="url"
+                      placeholder="http://192.168.1.18:32146">
+                    <label for="remoteToken2">Código de creación remota</label>
+                    <input id="remoteToken2" type="password" autocomplete="off" spellcheck="false">
+                    <label for="remoteGanamosSuffix2">Sufijo Ganamos de esta PC</label>
+                    <input id="remoteGanamosSuffix2" maxlength="1" pattern="[A-Za-z]">
+                    <label for="remoteMultiPanelSuffix2">Sufijo MultiPanel de esta PC</label>
+                    <input id="remoteMultiPanelSuffix2" maxlength="1" pattern="[A-Za-z]">
+                  </fieldset>
+                  <fieldset class="remote-card">
+                    <legend>Destino 3</legend>
+                    <label for="remoteName3">Nombre visible</label>
+                    <input id="remoteName3" autocomplete="off">
+                    <label for="remoteUrl3">Dirección</label>
+                    <input id="remoteUrl3" inputmode="url" autocomplete="url"
+                      placeholder="http://192.168.1.X:32146">
+                    <label for="remoteToken3">Código de creación remota</label>
+                    <input id="remoteToken3" type="password" autocomplete="off" spellcheck="false">
+                    <label for="remoteGanamosSuffix3">Sufijo Ganamos de esta PC</label>
+                    <input id="remoteGanamosSuffix3" maxlength="1" pattern="[A-Za-z]">
+                    <label for="remoteMultiPanelSuffix3">Sufijo MultiPanel de esta PC</label>
+                    <input id="remoteMultiPanelSuffix3" maxlength="1" pattern="[A-Za-z]">
+                  </fieldset>
+                </div>
+              </div>
+            </details>
+          </section>
+
+          <div class="form-actions">
+            <button class="primary-button" type="submit">Guardar configuración del perfil</button>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+          </div>
+        </form>
+
+        <section id="cajaSyncHeading" class="surface" data-accent="caja" aria-labelledby="cajaSyncTitle">
+          <div class="card-body">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">05</span>
+              <div>
+                <h2 id="cajaSyncTitle">Sincronización con Caja</h2>
+                <p>Conexión de Supabase para sincronizar bonos y fichas de este perfil.</p>
+              </div>
+            </div>
+            <p class="hint">
+              Los interruptores de bonos y fichas se administran desde WhatsApp y se heredan
+              del perfil principal mediante el bridge.
+            </p>
+            <form id="cajaSyncSettings">
+              <fieldset class="caja-environment">
+                <legend>Conexión de Caja</legend>
+                <div class="field-grid">
+                  <div>
+                    <label for="cajaUrl">URL del proyecto Supabase</label>
+                    <input id="cajaUrl" type="url" inputmode="url"
+                      placeholder="https://proyecto.supabase.co" autocomplete="url">
+                  </div>
+                  <div>
+                    <label for="cajaKey">Clave pública anon/publishable</label>
+                    <input id="cajaKey" type="password" autocomplete="off" spellcheck="false">
+                  </div>
+                </div>
+                <button type="button" id="testCajaConnection">
+                  Probar conexión y cargar cajas/plataformas
+                </button>
+                <p id="cajaConnectionStatus" class="status" role="status" aria-live="polite"></p>
+                <div class="field-grid">
+                  <div>
+                    <label for="cajaBox">Caja</label>
+                    <select id="cajaBox">
+                      <option value="">Primero probá la conexión</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="cajaGanamos">Plataforma Caja para Ganamos</label>
+                    <select id="cajaGanamos" disabled>
+                      <option value="">Seleccioná una caja</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="cajaMultiPanel">Plataforma Caja para MultiPanel</label>
+                    <select id="cajaMultiPanel" disabled>
+                      <option value="">Seleccioná una caja</option>
+                    </select>
+                  </div>
+                </div>
+              </fieldset>
+              <p class="hint">
+                La clave se guarda localmente en este perfil Chrome. Usá únicamente una clave
+                pública; nunca ingreses una clave service_role. La sincronización utiliza esta
+                conexión y la caja seleccionada.
+              </p>
+              <div class="action-row">
+                <button class="primary-button" type="submit">Guardar conexión de Caja</button>
+              </div>
+              <p id="cajaSyncStatus" class="status" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+        </section>
+
+        <section id="backupHeading" class="surface" data-accent="backup" aria-labelledby="backupTitle">
+          <div class="card-body">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">06</span>
+              <div>
+                <h2 id="backupTitle">Exportar respaldo</h2>
+                <p>Creá un archivo cifrado con la información de este perfil Chrome.</p>
+              </div>
+            </div>
+            <p class="hint">
+              Incluye movimientos, contactos, contadores, configuraciones y secretos.
+              Los demás perfiles Chrome no se incluyen.
+            </p>
+            <form id="backupForm">
+              <div class="field-grid">
+                <div class="wide">
+                  <label for="backupLabel">Etiqueta del archivo (opcional)</label>
+                  <input id="backupLabel" type="text" maxlength="40" autocomplete="off"
+                    placeholder="por ejemplo perfil-principal">
+                  <p class="hint">La etiqueta queda visible en el nombre del archivo; no incluyas datos personales.</p>
+                </div>
+                <div>
+                  <label for="backupPassphrase">Frase de contraseña del respaldo</label>
+                  <input id="backupPassphrase" type="password" autocomplete="new-password"
+                    minlength="16" maxlength="1024" required>
+                </div>
+                <div>
+                  <label for="backupPassphraseConfirm">Repetí la frase de contraseña</label>
+                  <input id="backupPassphraseConfirm" type="password" autocomplete="new-password"
+                    minlength="16" maxlength="1024" required>
+                </div>
+              </div>
+              <p class="hint">
+                Usá al menos 16 caracteres y guardá la frase por separado. Si la perdés,
+                no se podrá recuperar el contenido. Se admiten payloads de hasta 64 MiB,
+                archivos finales de hasta 96 MiB y 100 000 claves.
+              </p>
+              <div class="action-row">
+                <button id="exportBackup" class="primary-button" type="submit">
+                  Exportar perfil cifrado
+                </button>
+              </div>
+              <p id="backupStatus" class="status" role="status" aria-live="polite"></p>
+            </form>
+          </div>
+        </section>
+
+        <section id="importHeading" class="surface" data-accent="import" aria-labelledby="importTitle">
+          <div class="card-body">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">07</span>
+              <div>
+                <h2 id="importTitle">Importar respaldo y conectar perfil</h2>
+                <p>Enrolá esta instalación a la API de PostgreSQL de tu red.</p>
+              </div>
+            </div>
+            <p class="hint">
+              La API HTTPS debe ser accesible desde la LAN y Chrome debe confiar en su certificado.
+              No abras el puerto SQL: solo la API debe quedar disponible en la red.
+            </p>
+            <p class="hint">
+              Instalá primero el host nativo de Windows. Las credenciales se protegen con DPAPI
+              y los datos funcionales se leen y escriben en PostgreSQL.
+            </p>
+            <form id="importForm">
+              <section class="settings-group" data-accent="connection" aria-labelledby="apiConnectionHeading">
+                <h3 id="apiConnectionHeading">Conexión a la API</h3>
+                <label for="dataApiOrigin">Origen HTTPS de la API PostgreSQL en la LAN</label>
+                <input id="dataApiOrigin" type="url" placeholder="https://IP-privada:3443"
+                  autocomplete="off" required>
+                <div class="action-row">
+                  <button id="reconnectDataApi" type="button">Verificar y actualizar conexión</button>
+                  <button id="enrollEmptyProfile" type="button">
+                    Enrolar perfil vacío sin importar respaldo
+                  </button>
+                </div>
+                <p class="hint">
+                  Para cambiar la dirección de un perfil ya enrolado, verificá el certificado
+                  y la identidad del mismo servidor. Esta acción no importa ni modifica datos.
+                </p>
+                <p id="connectionStatus" class="status" role="status" aria-live="polite"></p>
+                <p id="emptyEnrollmentStatus" class="status" role="status" aria-live="polite"></p>
+              </section>
+
+              <section class="settings-group" data-accent="restore" aria-labelledby="importBackupHeading">
+                <h3 id="importBackupHeading">Importar un respaldo cifrado</h3>
+                <p class="hint">
+                  La vista previa prepara los datos en staging cifrado temporal sin cambiar los datos
+                  funcionales. Si no vas a confirmar, descartá ese staging.
+                </p>
+                <div class="field-grid">
+                  <div class="wide">
+                    <label for="importFile">Archivo de respaldo cifrado</label>
+                    <input id="importFile" type="file" accept="application/json,.json" required>
+                  </div>
+                  <div>
+                    <label for="importPassphrase">Frase de contraseña del respaldo</label>
+                    <input id="importPassphrase" type="password" autocomplete="current-password"
+                      minlength="16" maxlength="1024" required>
+                  </div>
+                  <div>
+                    <label for="dataDeviceName">Nombre de esta PC/perfil para el enrolamiento</label>
+                    <input id="dataDeviceName" type="text" maxlength="120" autocomplete="off">
+                  </div>
+                  <div class="wide">
+                    <label for="dataEnrollmentCode">Código temporal de enrolamiento</label>
+                    <input id="dataEnrollmentCode" type="password" autocomplete="off" spellcheck="false">
+                    <p class="hint">
+                      El administrador genera este código y se usa una sola vez. No se guarda;
+                      la credencial emitida queda cifrada con DPAPI en Windows.
+                    </p>
+                  </div>
+                </div>
+                <label class="inline-confirmation">
+                  <input id="confirmDifferentExtension" type="checkbox">
+                  <span>Confirmo importar aunque el respaldo provenga de otro ID de extensión.</span>
+                </label>
+                <div class="action-row">
+                  <button id="previewImport" class="primary-button" type="submit">
+                    Descifrar, validar y preparar vista previa
+                  </button>
+                </div>
+                <div id="importPreview" hidden></div>
+                <label id="sharedDecisionLabel" for="sharedDataDecision" hidden>
+                  Decisión explícita para datos compartidos
+                </label>
+                <select id="sharedDataDecision" hidden></select>
+                <div class="action-row">
+                  <button id="commitImport" type="button" hidden disabled>
+                    Confirmar importación a PostgreSQL
+                  </button>
+                  <button id="discardImport" type="button" hidden>
+                    Descartar importación sin confirmar
+                  </button>
+                </div>
+                <p id="importStatus" class="status" role="status" aria-live="polite"></p>
+              </section>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
     <script src="state-storage.js"></script>
     <script src="options.js"></script>
   </body>

@@ -7,6 +7,23 @@ const multiPanelSuffixInput = document.querySelector("#multiPanelSuffix");
 const multiPanelLegacySuffixesInput = document.querySelector("#multiPanelLegacySuffixes");
 const userCreationPasswordInput = document.querySelector("#userCreationPassword");
 const defaultWithdrawalLimitInput = document.querySelector("#defaultWithdrawalLimit");
+const agentBalanceThresholdInputs = {
+  ganamos: {
+    yellow: document.querySelector("#ganamosBalanceYellow"),
+    orange: document.querySelector("#ganamosBalanceOrange"),
+    red: document.querySelector("#ganamosBalanceRed")
+  },
+  multipanel: {
+    yellow: document.querySelector("#multiPanelBalanceYellow"),
+    orange: document.querySelector("#multiPanelBalanceOrange"),
+    red: document.querySelector("#multiPanelBalanceRed")
+  }
+};
+const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
+const DEFAULT_AGENT_BALANCE_THRESHOLDS = {
+  ganamos: { yellow: 0, orange: 0, red: 0 },
+  multipanel: { yellow: 0, orange: 0, red: 0 }
+};
 const hint = document.querySelector("#hint");
 const status = document.querySelector("#status");
 const cajaSyncForm = document.querySelector("#cajaSyncSettings");
@@ -85,6 +102,33 @@ function updateCajaSyncStatus(settings, prefix = "Configuración cargada.") {
   cajaSyncStatus.textContent = connectionReady && platformsReady
     ? `${prefix} Sincronización automática de ${enabledFeatures.join(" y ")} habilitada para esta conexión.`
     : `${prefix} La sincronización de ${enabledFeatures.join(" y ")} está seleccionada, pero todavía no se ejecutará hasta completar la conexión, la caja y las plataformas de Supabase.`;
+}
+
+function validateAgentBalanceThresholds(thresholds) {
+  if (!thresholds || typeof thresholds !== "object" || Array.isArray(thresholds) ||
+    Object.keys(thresholds).some((platform) => !["ganamos", "multipanel"].includes(platform))) {
+    throw new Error("La configuración de umbrales de balance no es válida.");
+  }
+  const normalized = {};
+  for (const platform of ["ganamos", "multipanel"]) {
+    const values = thresholds[platform];
+    if (!values || typeof values !== "object" || Array.isArray(values) ||
+      Object.keys(values).some((level) => !["yellow", "orange", "red"].includes(level)) ||
+      ["yellow", "orange", "red"].some((level) =>
+        typeof values[level] !== "number" || !Number.isFinite(values[level]) || values[level] < 0)) {
+      throw new Error("Ingresá umbrales numéricos iguales o mayores que cero para cada plataforma.");
+    }
+    if ((values.yellow !== 0 || values.orange !== 0 || values.red !== 0) &&
+      !(values.yellow > values.orange && values.orange > values.red)) {
+      throw new Error("Para cada plataforma, el umbral amarillo debe ser mayor que el naranja y el naranja mayor que el rojo.");
+    }
+    normalized[platform] = {
+      yellow: values.yellow,
+      orange: values.orange,
+      red: values.red
+    };
+  }
+  return normalized;
 }
 
 function getSavedCajaEnvironment(settings) {
@@ -1370,6 +1414,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   const ganamosSuffix = ganamosSuffixInput.value.trim().toLowerCase();
   const multiPanelSuffix = multiPanelSuffixInput.value.trim().toLowerCase();
   const defaultWithdrawalLimit = Number(defaultWithdrawalLimitInput.value);
+  let agentBalanceThresholds;
   if (!["standalone", "primary", "secondary"].includes(role)) {
     status.textContent = "Elegí un modo válido.";
     return;
@@ -1380,6 +1425,17 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   }
   if (!Number.isFinite(defaultWithdrawalLimit) || defaultWithdrawalLimit < 0) {
     status.textContent = "Ingresá un monto máximo de retiro predeterminado válido.";
+    return;
+  }
+  try {
+    agentBalanceThresholds = validateAgentBalanceThresholds(
+      Object.fromEntries(Object.entries(agentBalanceThresholdInputs).map(([platform, inputs]) => [
+        platform,
+        Object.fromEntries(Object.entries(inputs).map(([level, input]) => [level, Number(input.value)]))
+      ]))
+    );
+  } catch (error) {
+    status.textContent = error.message;
     return;
   }
   if (!/^[a-z]$/.test(ganamosSuffix) || !/^[a-z]$/.test(multiPanelSuffix) ||
@@ -1436,6 +1492,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
       multiPanelLegacySuffixes,
       userCreationPassword: userCreationPasswordInput.value,
       defaultWithdrawalLimit,
+      [AGENT_BALANCE_THRESHOLDS_KEY]: agentBalanceThresholds,
       remoteCreateDestinations: remoteDestinations
     });
     const removedOrigins = previousOrigins.filter((origin) => !origins.includes(origin));
@@ -1475,6 +1532,7 @@ stateStorage.get([
   "multiPanelLegacySuffixes",
   "userCreationPassword",
   "defaultWithdrawalLimit",
+  AGENT_BALANCE_THRESHOLDS_KEY,
   "remoteCreateDestinations"
 ])
   .then(({
@@ -1487,6 +1545,7 @@ stateStorage.get([
     multiPanelLegacySuffixes,
     userCreationPassword,
     defaultWithdrawalLimit,
+    agentBalanceThresholds,
     remoteCreateDestinations
   }) => {
     roleInput.value = ["primary", "secondary"].includes(bridgeRole) ? bridgeRole : "standalone";
@@ -1507,6 +1566,20 @@ stateStorage.get([
     defaultWithdrawalLimitInput.value = Number.isFinite(defaultWithdrawalLimit) && defaultWithdrawalLimit >= 0
       ? String(defaultWithdrawalLimit)
       : "150000";
+    let validAgentBalanceThresholds;
+    try {
+      validAgentBalanceThresholds = agentBalanceThresholds == null
+        ? DEFAULT_AGENT_BALANCE_THRESHOLDS
+        : validateAgentBalanceThresholds(agentBalanceThresholds);
+    } catch (error) {
+      status.textContent = `No se pudieron cargar los umbrales de balance: ${error.message}`;
+      validAgentBalanceThresholds = DEFAULT_AGENT_BALANCE_THRESHOLDS;
+    }
+    for (const [platform, inputs] of Object.entries(agentBalanceThresholdInputs)) {
+      for (const [level, input] of Object.entries(inputs)) {
+        input.value = String(validAgentBalanceThresholds[platform][level]);
+      }
+    }
     populateRemoteDestinations(Array.isArray(remoteCreateDestinations) ? remoteCreateDestinations : []);
     updateHint();
   })
