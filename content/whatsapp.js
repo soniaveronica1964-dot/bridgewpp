@@ -13003,6 +13003,13 @@
         }
       }
 
+      const recoveryLoad = operation === "withdrawal"
+        ? numericInputValue(loadAmountInput) || 0
+        : 0;
+      const recoveryPercent = operation === "withdrawal"
+        ? numericInputValue(recoveryPercentInput) || 0
+        : 0;
+      const recoveryBonusValue = Math.ceil(recoveryLoad * recoveryPercent / 100);
       if (operation === "withdrawal") {
         const username = getPlatformUsername(selectedPlatform);
         confirm.disabled = true;
@@ -13011,7 +13018,8 @@
             getSportBetsPreferenceId(host)
           );
           if (host.dataset.accounts !== openedAccountsKey) return;
-          if (numericAmount > maximumWithdrawal && !window.confirm(
+          const finalWithdrawal = numericAmount - recoveryBonusValue;
+          if (finalWithdrawal > maximumWithdrawal && !window.confirm(
             `${username}: el retiro de $${formatCurrency(numericAmount)} supera el máximo configurado de $${formatCurrency(maximumWithdrawal)}. ¿Querés continuar igualmente?`
           )) return;
         } catch (error) {
@@ -13042,13 +13050,6 @@
         return;
       }
       const bonusValue = bonus?.enabled ? Number(bonus.value) : 0;
-      const recoveryLoad = operation === "withdrawal"
-        ? numericInputValue(loadAmountInput) || 0
-        : 0;
-      const recoveryPercent = operation === "withdrawal"
-        ? numericInputValue(recoveryPercentInput) || 0
-        : 0;
-      const recoveryBonusValue = Math.ceil(recoveryLoad * recoveryPercent / 100);
       if (operation === "withdrawal" && recoveryBonusValue > amountValue) {
         showToast(
           host,
