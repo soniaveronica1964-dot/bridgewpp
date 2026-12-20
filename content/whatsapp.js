@@ -411,6 +411,9 @@
           agentBalanceView === "minimized",
           Object.keys(agentBalanceErrors).length > 0
         );
+        if (!hasConfiguredRemoteDestinations()) {
+          balanceHost.style.display = "";
+        }
         void refreshAgentBalance(balanceHost);
         void refreshMultiPanelAgentBalance(balanceHost);
       }
@@ -451,11 +454,16 @@
           updateActiveBonusVisibility();
           const balanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
           if (balanceHost) {
+            balanceHost.dataset.chatOpen =
+              String(isNormalChatCurrentlyOpen());
             setAgentBalancePanelWidth(
               balanceHost,
               agentBalanceView === "minimized",
               Object.keys(agentBalanceErrors).length > 0
             );
+            if (!hasConfiguredRemoteDestinations()) {
+              balanceHost.style.display = "";
+            }
           }
         })
         .catch((error) => {
@@ -464,6 +472,8 @@
           updateContactFlowCounterVisibility();
           updateTopUserBalancesPosition();
           updateActiveBonusVisibility();
+          const balanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
+          if (balanceHost) balanceHost.style.display = "";
           throw error;
         });
     }
@@ -5680,17 +5690,22 @@
 
   function setAgentBalancePanelWidth(host, minimized, hasErrors) {
     const homeContainer = document.querySelector('[data-testid="intro-panel"]');
-    const remoteExpanded = !minimized && !hasErrors &&
-      hasConfiguredRemoteDestinations() &&
+    const remoteProfile = hasConfiguredRemoteDestinations();
+    const remoteExpanded = remoteProfile && !minimized && !hasErrors &&
       host.dataset.chatOpen === "false" &&
       Boolean(homeContainer && isVisible(homeContainer));
+    if (remoteProfile && !remoteExpanded) {
+      host.style.display = "none";
+    } else if (remoteProfile) {
+      host.style.display = "";
+    }
     if (remoteExpanded) {
       if (host.parentElement !== homeContainer) homeContainer.append(host);
       host.style.position = "absolute";
       host.style.left = "0px";
       host.style.top = "0px";
       host.style.right = "auto";
-    } else {
+    } else if (!remoteProfile) {
       if (host.parentElement !== document.documentElement) {
         document.documentElement.append(host);
       }
@@ -5698,12 +5713,19 @@
       host.style.left = "68px";
       host.style.top = "2px";
       host.style.right = "auto";
+    } else if (remoteProfile) {
+      host.style.position = "absolute";
+      host.style.left = "0px";
+      host.style.top = "0px";
+      host.style.right = "auto";
     }
     host.style.width = minimized && !hasErrors
       ? "28px"
       : remoteExpanded
         ? "100%"
-        : `min(${hasConfiguredRemoteDestinations() ? 320 : 230}px, calc(100vw - 56px))`;
+        : remoteProfile
+          ? "100%"
+          : "min(230px, calc(100vw - 56px))";
     host.shadowRoot?.querySelector(".agent-balance-card")
       ?.classList.toggle("is-expanded-remote", remoteExpanded);
   }
@@ -10256,6 +10278,7 @@
     host.style.left = "68px";
     host.style.top = "2px";
     host.dataset.chatOpen = "true";
+    if (!remoteCreateDestinationsLoaded) host.style.display = "none";
     setAgentBalancePanelWidth(
       host,
       agentBalanceView === "minimized",
@@ -13962,15 +13985,24 @@
     const isNormalChat = isNormalChatOpen(title);
     if (agentBalanceHost) {
       agentBalanceHost.dataset.chatOpen = String(isNormalChat);
-      const display = zoomViewOpen || isNormalChat ? "none" : "";
-      if (agentBalanceHost.style.display !== display) {
-        agentBalanceHost.style.display = display;
-      }
       setAgentBalancePanelWidth(
         agentBalanceHost,
         agentBalanceView === "minimized",
         Object.keys(agentBalanceErrors).length > 0
       );
+      const remoteProfile = hasConfiguredRemoteDestinations();
+      const remotePanelContainer = document.querySelector(
+        '[data-testid="intro-panel"]'
+      );
+      const canShowRemotePanel = remoteProfile &&
+        remotePanelContainer && isVisible(remotePanelContainer);
+      const display = zoomViewOpen ||
+        (remoteProfile && (!canShowRemotePanel || isNormalChat))
+        ? "none"
+        : "";
+      if (agentBalanceHost.style.display !== display) {
+        agentBalanceHost.style.display = display;
+      }
       if (!agentBalanceHost.shadowRoot?.querySelector(".agent-balance-remote-grid")
         ?.childElementCount) {
         void renderRemoteAgentBalanceGrid(agentBalanceHost, remoteCreateDestinations)
