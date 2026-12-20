@@ -39,6 +39,8 @@ let extensionStateCache = {};
 const withdrawalUserCache = new Map();
 const agentBalanceCache = new Map();
 const AGENT_BALANCE_CACHE_TTL_MS = 5 * 60 * 1000;
+const remoteAgentBalanceCache = new Map();
+const REMOTE_AGENT_BALANCE_CACHE_TTL_MS = 5 * 60 * 1000;
 const sharedBalanceSyncState = { ganamos: null, multipanel: null };
 let sharedBalanceSyncRevision = 0;
 
@@ -1136,24 +1138,28 @@ async function findMultiPanelUsersByDigits(digits) {
   return [...records.values()];
 }
 
-async function searchUsersByDigits(digits) {
-  const [ganamosResult, multipanelResult] = await Promise.allSettled([
-    findGanamosUsersByDigits(digits),
-    findMultiPanelUsersByDigits(digits)
-  ]);
+async function searchUsersByDigits(digits, platform = null) {
+  const searches = platform === "ganamos"
+    ? [["ganamos", findGanamosUsersByDigits(digits)]]
+    : platform === "multipanel"
+      ? [["multipanel", findMultiPanelUsersByDigits(digits)]]
+      : [
+          ["ganamos", findGanamosUsersByDigits(digits)],
+          ["multipanel", findMultiPanelUsersByDigits(digits)]
+        ];
+  const results = await Promise.allSettled(searches.map(([, request]) => request));
   const errors = {};
-  if (ganamosResult.status === "rejected") {
-    errors.ganamos = ganamosResult.reason?.message || "Error de búsqueda en Ganamos.";
+  const response = { ok: true, errors };
+  for (let index = 0; index < searches.length; index += 1) {
+    const [name] = searches[index];
+    const result = results[index];
+    response[name] = result.status === "fulfilled" ? result.value : [];
+    if (result.status === "rejected") {
+      errors[name] = result.reason?.message ||
+        `Error de búsqueda en ${name === "ganamos" ? "Ganamos" : "MultiPanel"}.`;
+    }
   }
-  if (multipanelResult.status === "rejected") {
-    errors.multipanel = multipanelResult.reason?.message || "Error de búsqueda en MultiPanel.";
-  }
-  return {
-    ok: true,
-    ganamos: ganamosResult.status === "fulfilled" ? ganamosResult.value : [],
-    multipanel: multipanelResult.status === "fulfilled" ? multipanelResult.value : [],
-    errors
-  };
+  return response;
 }
 
 function getListedUserBalance(record) {
@@ -2339,7 +2345,9 @@ async function sendRemoteOperation(destinationId, message, timeoutMs = 95_000) {
       throw new Error(`El usuario no cumple el sufijo configurado para ${destination.name || "la PC destino"}.`);
     }
   } else if (message.type === "USER_SEARCH_REQUEST") {
-    if (!/^\d{4}$/.test(message.data?.digits || "")) {
+    if (!/^\d{4}$/.test(message.data?.digits || "") ||
+      (message.data?.platform !== undefined &&
+        !["ganamos", "multipanel"].includes(message.data.platform))) {
       throw new Error("La búsqueda remota requiere exactamente cuatro números.");
     }
   } else if (!["AGENT_BALANCE_REQUEST", "MULTIPANEL_AGENT_BALANCE_REQUEST"].includes(message.type) ||
@@ -2456,19 +2464,60 @@ async function getRemoteAgentBalance(data) {
   if (!["ganamos", "multipanel"].includes(data?.platform)) {
     throw new Error("Plataforma no válida para consultar el balance remoto.");
   }
+  if (data.force !== undefined && data.force !== true) {
+    throw new Error("La solicitud de actualización remota no es válida.");
+  }
   const messageType = data.platform === "ganamos"
     ? "AGENT_BALANCE_REQUEST"
     : "MULTIPANEL_AGENT_BALANCE_REQUEST";
-  return sendRemoteOperation(data.destinationId, { type: messageType }, 60_000);
+  const cacheKey = `${data.destinationId}:${data.platform}`;
+  const now = Date.now();
+  const cached = remoteAgentBalanceCache.get(cacheKey);
+  if (!data.force && cached?.value && cached.expiresAt > now) {
+    return cached.value;
+  }
+  if (cached?.inFlight) return cached.inFlight;
+  if (data.force && cached) remoteAgentBalanceCache.delete(cacheKey);
+
+  const request = sendRemoteOperation(
+    data.destinationId,
+    { type: messageType },
+    60_000
+  ).then((value) => {
+    remoteAgentBalanceCache.set(cacheKey, {
+      value,
+      expiresAt: Date.now() + REMOTE_AGENT_BALANCE_CACHE_TTL_MS,
+      inFlight: null
+    });
+    return value;
+  }).catch((error) => {
+    if (remoteAgentBalanceCache.get(cacheKey)?.inFlight === request) {
+      remoteAgentBalanceCache.delete(cacheKey);
+    }
+    throw error;
+  });
+  remoteAgentBalanceCache.set(cacheKey, {
+    value: cached?.value ?? null,
+    expiresAt: cached?.expiresAt ?? 0,
+    inFlight: request
+  });
+  return request;
 }
 
 async function getRemoteUserSearch(data) {
   if (!/^\d{4}$/.test(data?.digits || "")) {
     throw new Error("La búsqueda remota requiere exactamente cuatro números.");
   }
+  if (data.platform !== undefined &&
+    !["ganamos", "multipanel"].includes(data.platform)) {
+    throw new Error("La plataforma de búsqueda remota no es válida.");
+  }
   return sendRemoteOperation(data.destinationId, {
     type: "USER_SEARCH_REQUEST",
-    data: { digits: data.digits }
+    data: {
+      digits: data.digits,
+      ...(data.platform ? { platform: data.platform } : {})
+    }
   }, 95_000);
 }
 
@@ -2483,7 +2532,11 @@ function validateApiMessage(message, suffixes) {
     return ["ganamos", "multipanel"].includes(message.data?.platform) &&
       message.data?.page === 0;
   }
-  if (message.type === "USER_SEARCH_REQUEST") return /^\d{4}$/.test(message.data?.digits || "");
+  if (message.type === "USER_SEARCH_REQUEST") {
+    return /^\d{4}$/.test(message.data?.digits || "") &&
+      (message.data?.platform === undefined ||
+        ["ganamos", "multipanel"].includes(message.data.platform));
+  }
 
   const platform = message.data?.platform || "ganamos";
   if (message.type === "SPORT_BETS_REQUEST") {
@@ -2529,7 +2582,9 @@ async function executeApiMessage(message) {
   }
   if (message.type === "AGENT_BALANCE_REQUEST") return getGanamosAgentBalance(message.data?.force === true);
   if (message.type === "MULTIPANEL_AGENT_BALANCE_REQUEST") return getMultiPanelAgentBalance(message.data?.force === true);
-  if (message.type === "USER_SEARCH_REQUEST") return searchUsersByDigits(message.data.digits);
+  if (message.type === "USER_SEARCH_REQUEST") {
+    return searchUsersByDigits(message.data.digits, message.data.platform);
+  }
   if (message.type === "TOP_USER_BALANCES_REQUEST") {
     return getTopPlatformUsersByBalance(message.data);
   }

@@ -1187,7 +1187,9 @@ function validateRemoteMessage(message) {
       /^[^\u0000-\u001f\u007f/]{2,128}$/.test(message.data.nombre);
   }
   if (message?.type === "USER_SEARCH_REQUEST") {
-    return /^\d{4}$/.test(message.data?.digits || "");
+    return /^\d{4}$/.test(message.data?.digits || "") &&
+      (message.data?.platform === undefined ||
+        ["ganamos", "multipanel"].includes(message.data.platform));
   }
   return ["AGENT_BALANCE_REQUEST", "MULTIPANEL_AGENT_BALANCE_REQUEST"]
     .includes(message?.type) && (
@@ -1296,7 +1298,12 @@ async function handleRemoteCreateRequest(request, response) {
   } else if (body.message.type === "USER_SEARCH_REQUEST") {
     message = {
       type: "USER_SEARCH_REQUEST",
-      data: { digits: body.message.data.digits }
+      data: {
+        digits: body.message.data.digits,
+        ...(body.message.data.platform
+          ? { platform: body.message.data.platform }
+          : {})
+      }
     };
   } else {
     message = { type: body.message.type };

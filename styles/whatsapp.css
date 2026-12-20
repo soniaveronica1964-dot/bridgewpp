@@ -4066,6 +4066,10 @@ input::placeholder {
   background: #303030;
 }
 
+.agent-balance-toggle[hidden] {
+  display: none !important;
+}
+
 .agent-balance-statistics-icon {
   width: 14px;
   height: 14px;
@@ -4460,6 +4464,260 @@ input::placeholder {
   gap: 0;
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.agent-balance-remote-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+.agent-balance-remote-grid[hidden] {
+  display: none !important;
+}
+
+.agent-balance-card.is-expanded-remote {
+  align-items: flex-start;
+  padding: 10px;
+  border-radius: 16px;
+}
+
+.agent-balance-card.is-expanded-remote .agent-balance-toggle {
+  margin-top: 2px;
+}
+
+.agent-balance-remote-card {
+  box-sizing: border-box;
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #394746;
+  border-radius: 14px;
+  background: #202424;
+}
+
+.agent-balance-remote-card[data-enabled="false"] {
+  border-color: #6f5a3c;
+  background: #28231d;
+}
+
+.agent-balance-remote-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-balance-remote-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #f1f5f4;
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-balance-remote-pc-actions,
+.agent-balance-remote-platform-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.agent-balance-remote-action {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #b9c5c3;
+  background: transparent;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.agent-balance-remote-action:hover:not(:disabled) {
+  color: #ffffff;
+  background: #3a4544;
+  transform: translateY(-1px);
+}
+
+.agent-balance-remote-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.agent-balance-remote-action--enabled {
+  color: #5be7c0;
+  background: rgb(0 168 132 / 16%);
+}
+
+.agent-balance-remote-action--disabled {
+  color: #ffad78;
+  background: rgb(209 122 69 / 16%);
+}
+
+.agent-balance-remote-action-icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agent-balance-remote-platforms {
+  display: grid;
+  gap: 7px;
+}
+
+.agent-balance-remote-platform {
+  display: grid;
+  grid-template-columns: 10px minmax(82px, auto) minmax(90px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: #181b1b;
+}
+
+.agent-balance-remote-platform[data-platform="ganamos"] {
+  border-left: 3px solid #a855f7;
+  background: #211c27;
+}
+
+.agent-balance-remote-platform[data-platform="multipanel"] {
+  border-left: 3px solid #4d9fff;
+  background: #19242b;
+}
+
+.agent-balance-remote-platform.is-disabled {
+  border-left-color: #707777;
+  background: #242626;
+  opacity: 0.78;
+}
+
+.agent-balance-remote-platform[data-state="loading"] {
+  box-shadow: inset 0 0 0 1px #d8b84a;
+}
+
+.agent-balance-remote-platform[data-state="error"] {
+  box-shadow: inset 0 0 0 1px #f15c6d;
+}
+
+.agent-balance-remote-platform-status {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #899492;
+  box-shadow: 0 0 0 2px #242626;
+}
+
+.agent-balance-remote-platform[data-state="disabled"]
+  .agent-balance-remote-platform-status {
+  background: #7f8a88;
+}
+
+.agent-balance-remote-platform[data-state="idle"]
+  .agent-balance-remote-platform-status {
+  background: #4d9fff;
+}
+
+.agent-balance-remote-platform[data-state="loading"]
+  .agent-balance-remote-platform-status {
+  background: #ffd54f;
+}
+
+.agent-balance-remote-platform[data-state="error"]
+  .agent-balance-remote-platform-status {
+  background: #f15c6d;
+}
+
+.agent-balance-remote-platform[data-state="ready"]
+  .agent-balance-remote-platform-status {
+  background: #00d6a3;
+}
+
+.agent-balance-remote-platform-label {
+  overflow: hidden;
+  color: #d4dcdb;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-balance-remote-platform[data-platform="ganamos"]
+  .agent-balance-remote-platform-label {
+  color: #d9b6ff;
+}
+
+.agent-balance-remote-platform[data-platform="multipanel"]
+  .agent-balance-remote-platform-label {
+  color: #acd6ff;
+}
+
+.agent-balance-remote-platform-amount {
+  min-width: 0;
+  overflow: hidden;
+  color: #f1f5f4;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: pointer;
+}
+
+.agent-balance-remote-platform[data-state="error"]
+  .agent-balance-remote-platform-amount {
+  color: #ff8a96;
+}
+
+.agent-balance-remote-platform[data-state="loading"]
+  .agent-balance-remote-platform-amount {
+  color: #ffd54f;
+}
+
+.agent-balance-remote-platform[data-state="disabled"]
+  .agent-balance-remote-platform-amount {
+  color: #aeb8b6;
+}
+
+.agent-balance-remote-platform-amount[data-balance-level="yellow"] {
+  color: #ffd54f;
+}
+
+.agent-balance-remote-platform-amount[data-balance-level="orange"] {
+  color: #ff9a3c;
+}
+
+.agent-balance-remote-platform-amount[data-balance-level="red"] {
+  color: #ff5b5b;
+}
+
+.agent-balance-remote-refresh {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
 }
 
 .agent-balance-rows[hidden],

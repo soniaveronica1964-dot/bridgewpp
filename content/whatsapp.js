@@ -14,6 +14,7 @@
   const ACTIVE_BONUS_CONFIG_KEY = "activeBonusConfig";
   const PLATFORM_OUTAGE_CONFIG_KEY = "platformOutageConfig";
   const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
+  const AGENT_BALANCE_SOURCE_POLICY_KEY = "agentBalanceSourcePolicy";
   const SPORT_BETS_DISABLED_USERS_KEY = "sportBetsDisabledUsers";
   const USER_BONUS_DISABLED_KEY = "userBonusDisabled";
   const USER_ACCUMULATES_BONUSES_KEY = "userAccumulatesBonuses";
@@ -79,6 +80,11 @@
   let archivedChatButtonTemplate = null;
   let multiPanelAgentBalanceLoading = false;
   let agentBalanceView = "balance";
+  let agentBalanceSourcePolicy = {};
+  let agentBalanceSourcePolicyLoaded = false;
+  let agentBalanceSourcePolicyLoadPromise = null;
+  let agentBalanceSourcePolicySaveQueue = Promise.resolve();
+  const remoteAgentBalanceReadings = new Map();
   let agentBalanceContactKey = null;
   let platformSuffixes = { ganamos: "f", multipanel: "y" };
   let legacyPlatformSuffixes = { ganamos: ["n", "t"], multipanel: ["z", "w", "p", "b"] };
@@ -333,6 +339,20 @@
         }
       }
     }
+    if (areaName === "local" && changes[AGENT_BALANCE_SOURCE_POLICY_KEY]) {
+      agentBalanceSourcePolicy = normalizeAgentBalanceSourcePolicy(
+        changes[AGENT_BALANCE_SOURCE_POLICY_KEY].newValue
+      );
+      agentBalanceSourcePolicyLoaded = true;
+      const host = document.getElementById(AGENT_BALANCE_HOST_ID);
+      if (host) {
+        void renderRemoteAgentBalanceGrid(host, remoteCreateDestinations)
+          .catch((error) => console.error(
+            "[Ganamos balance extension] No se pudo aplicar la configuración de fuentes de balance.",
+            error
+          ));
+      }
+    }
     if (areaName === "local" && changes[CONTACT_VISUAL_TAGS_KEY]) {
       contactVisualTags = normalizeContactVisualTags(
         changes[CONTACT_VISUAL_TAGS_KEY].newValue
@@ -381,6 +401,11 @@
       updateActiveBonusVisibility();
       const balanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
       if (balanceHost) {
+        void renderRemoteAgentBalanceGrid(balanceHost, remoteCreateDestinations)
+          .catch((error) => console.error(
+            "[Ganamos balance extension] No se pudo actualizar los balances remotos.",
+            error
+          ));
         setAgentBalancePanelWidth(
           balanceHost,
           agentBalanceView === "minimized",
@@ -2679,6 +2704,73 @@
 
   function isAgentMovementView(view) {
     return AGENT_MOVEMENT_VIEWS.includes(view);
+  }
+
+  function normalizeAgentBalanceSourcePolicy(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    const normalized = {};
+    for (const [destinationId, entry] of Object.entries(value)) {
+      if (typeof destinationId !== "string" || !destinationId ||
+        !entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      normalized[destinationId] = {
+        enabled: entry.enabled !== false,
+        platforms: {
+          ganamos: entry.platforms?.ganamos !== false,
+          multipanel: entry.platforms?.multipanel !== false
+        }
+      };
+    }
+    return normalized;
+  }
+
+  async function loadAgentBalanceSourcePolicy() {
+    if (agentBalanceSourcePolicyLoaded) return agentBalanceSourcePolicy;
+    if (!agentBalanceSourcePolicyLoadPromise) {
+      agentBalanceSourcePolicyLoadPromise = stateStorage.get(AGENT_BALANCE_SOURCE_POLICY_KEY)
+        .then((stored) => {
+          agentBalanceSourcePolicy = normalizeAgentBalanceSourcePolicy(
+            stored[AGENT_BALANCE_SOURCE_POLICY_KEY]
+          );
+          agentBalanceSourcePolicyLoaded = true;
+          return agentBalanceSourcePolicy;
+        })
+        .finally(() => {
+          agentBalanceSourcePolicyLoadPromise = null;
+        });
+    }
+    return agentBalanceSourcePolicyLoadPromise;
+  }
+
+  function isAgentBalanceSourceEnabled(destinationId, platform = null) {
+    const entry = agentBalanceSourcePolicy[destinationId];
+    if (!entry) return true;
+    if (!entry.enabled) return false;
+    return platform ? entry.platforms[platform] !== false : true;
+  }
+
+  async function setAgentBalanceSourceEnabled(destinationId, platform, enabled) {
+    const save = agentBalanceSourcePolicySaveQueue.then(async () => {
+      await loadAgentBalanceSourcePolicy();
+      const stored = await stateStorage.get(AGENT_BALANCE_SOURCE_POLICY_KEY);
+      const next = normalizeAgentBalanceSourcePolicy(
+        stored[AGENT_BALANCE_SOURCE_POLICY_KEY]
+      );
+      const current = next[destinationId] || {
+        enabled: true,
+        platforms: { ganamos: true, multipanel: true }
+      };
+      if (platform) {
+        current.platforms[platform] = enabled;
+      } else {
+        current.enabled = enabled;
+      }
+      next[destinationId] = current;
+      await stateStorage.set({ [AGENT_BALANCE_SOURCE_POLICY_KEY]: next });
+      agentBalanceSourcePolicy = next;
+      agentBalanceSourcePolicyLoaded = true;
+    });
+    agentBalanceSourcePolicySaveQueue = save.catch(() => {});
+    return save;
   }
 
   function hasConfiguredRemoteDestinations() {
@@ -5587,9 +5679,33 @@
   }
 
   function setAgentBalancePanelWidth(host, minimized, hasErrors) {
+    const homeContainer = document.querySelector('[data-testid="intro-panel"]');
+    const remoteExpanded = !minimized && !hasErrors &&
+      hasConfiguredRemoteDestinations() &&
+      host.dataset.chatOpen === "false" &&
+      Boolean(homeContainer && isVisible(homeContainer));
+    if (remoteExpanded) {
+      if (host.parentElement !== homeContainer) homeContainer.append(host);
+      host.style.position = "absolute";
+      host.style.left = "0px";
+      host.style.top = "0px";
+      host.style.right = "auto";
+    } else {
+      if (host.parentElement !== document.documentElement) {
+        document.documentElement.append(host);
+      }
+      host.style.position = "fixed";
+      host.style.left = "68px";
+      host.style.top = "2px";
+      host.style.right = "auto";
+    }
     host.style.width = minimized && !hasErrors
       ? "28px"
-      : `min(${hasConfiguredRemoteDestinations() ? 320 : 230}px, calc(100vw - 56px))`;
+      : remoteExpanded
+        ? "100%"
+        : `min(${hasConfiguredRemoteDestinations() ? 320 : 230}px, calc(100vw - 56px))`;
+    host.shadowRoot?.querySelector(".agent-balance-card")
+      ?.classList.toggle("is-expanded-remote", remoteExpanded);
   }
 
   function updateActiveBonusButton(host, config) {
@@ -6564,19 +6680,26 @@
   }
 
   function setAgentBalanceView(host, view) {
+    const advertisingProfile = hasConfiguredRemoteDestinations();
+    if (advertisingProfile) view = "balance";
     agentBalanceView = view;
     const card = host.shadowRoot?.querySelector(".agent-balance-card");
     const toggle = card?.querySelector(".agent-balance-toggle");
     const rows = card?.querySelector(".agent-balance-rows");
+    const remoteGrid = card?.querySelector(".agent-balance-remote-grid");
     const movements = card?.querySelector(".agent-movement-view");
     const errors = card?.querySelector(".agent-balance-error-view");
-    if (!card || !toggle || !rows || !movements || !errors) return;
+    if (!card || !toggle || !rows || !remoteGrid || !movements || !errors) return;
 
     const minimized = view === "minimized";
     const hasErrors = Object.keys(agentBalanceErrors).length > 0;
+    const remoteMode = remoteGrid.childElementCount > 0;
     card.classList.toggle("is-minimized", minimized);
     card.classList.toggle("has-errors", hasErrors);
-    rows.hidden = hasErrors || view !== "balance";
+    toggle.hidden = advertisingProfile;
+    toggle.disabled = advertisingProfile;
+    rows.hidden = hasErrors || view !== "balance" || remoteMode;
+    remoteGrid.hidden = hasErrors || view !== "balance" || !remoteMode;
     movements.hidden = hasErrors || !isAgentMovementView(view);
     errors.hidden = !hasErrors;
     setAgentBalancePanelWidth(host, minimized, hasErrors);
@@ -6603,7 +6726,13 @@
     const hasErrors = entries.length > 0;
     card.classList.toggle("has-errors", hasErrors);
     errors.hidden = !hasErrors;
-    card.querySelector(".agent-balance-rows").hidden = hasErrors || agentBalanceView !== "balance";
+    const remoteGrid = card.querySelector(".agent-balance-remote-grid");
+    const remoteMode = remoteGrid?.childElementCount > 0;
+    card.querySelector(".agent-balance-rows").hidden =
+      hasErrors || agentBalanceView !== "balance" || remoteMode;
+    if (remoteGrid) {
+      remoteGrid.hidden = hasErrors || agentBalanceView !== "balance" || !remoteMode;
+    }
     card.querySelector(".agent-movement-view").hidden = hasErrors ||
       !isAgentMovementView(agentBalanceView);
     setAgentBalancePanelWidth(host, agentBalanceView === "minimized", hasErrors);
@@ -6640,7 +6769,10 @@
   }
 
   async function getConfiguredRemoteBalanceDestinations(host) {
-    await loadRemoteCreateDestinations();
+    await Promise.all([
+      loadRemoteCreateDestinations(),
+      loadAgentBalanceSourcePolicy()
+    ]);
     const destinations = remoteCreateDestinations.filter((destination) =>
       typeof destination?.id === "string" && typeof destination.name === "string");
     setAgentBalancePanelWidth(
@@ -6651,42 +6783,314 @@
     return destinations;
   }
 
-  async function renderRemoteAgentBalances(host, platform, label, amount, destinations) {
+  function getRemoteAgentBalanceReadingKey(destinationId, platform) {
+    return `${destinationId}:${platform}`;
+  }
+
+  function setRemoteAgentBalanceReading(destinationId, platform, reading) {
+    remoteAgentBalanceReadings.set(
+      getRemoteAgentBalanceReadingKey(destinationId, platform),
+      reading
+    );
+  }
+
+  function getRemoteAgentBalanceReading(destinationId, platform) {
+    return remoteAgentBalanceReadings.get(
+      getRemoteAgentBalanceReadingKey(destinationId, platform)
+    );
+  }
+
+  function createRemoteBalanceActionIcon(type) {
+    const namespace = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(namespace, "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    icon.classList.add("agent-balance-remote-action-icon");
+    const path = document.createElementNS(namespace, "path");
+    path.setAttribute(
+      "d",
+      type === "refresh"
+        ? "M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"
+        : "M12 2v10M6.2 5.8a8 8 0 1 0 11.6 0"
+    );
+    icon.append(path);
+    return icon;
+  }
+
+  async function renderRemoteAgentBalanceGrid(host, destinations) {
+    await loadAgentBalanceSourcePolicy();
+    const remoteGrid = host.shadowRoot?.querySelector(".agent-balance-remote-grid");
+    if (!remoteGrid) return;
+    const validDestinations = destinations.filter((destination) =>
+      typeof destination?.id === "string" && typeof destination.name === "string");
+    remoteGrid.replaceChildren();
+    host.dataset.remoteBalances = String(validDestinations.length > 0);
+    for (const destination of validDestinations) {
+      const pcEnabled = isAgentBalanceSourceEnabled(destination.id);
+      const card = document.createElement("section");
+      card.className = "agent-balance-remote-card";
+      card.dataset.destinationId = destination.id;
+      card.dataset.enabled = String(pcEnabled);
+      const header = document.createElement("div");
+      header.className = "agent-balance-remote-header";
+      const name = document.createElement("span");
+      name.className = "agent-balance-remote-name";
+      name.textContent = destination.name;
+      name.title = destination.name;
+      const pcActions = document.createElement("div");
+      pcActions.className = "agent-balance-remote-pc-actions";
+      const pcRefresh = document.createElement("button");
+      pcRefresh.type = "button";
+      pcRefresh.className = "agent-balance-remote-action";
+      pcRefresh.title = `Actualizar los balances habilitados de ${destination.name}`;
+      pcRefresh.setAttribute("aria-label", pcRefresh.title);
+      pcRefresh.append(createRemoteBalanceActionIcon("refresh"));
+      pcRefresh.disabled = !isAgentBalanceSourceEnabled(destination.id);
+      pcRefresh.addEventListener("click", () => {
+        void refreshAgentBalance(host, {
+          force: true,
+          destinationId: destination.id
+        });
+        void refreshMultiPanelAgentBalance(host, {
+          force: true,
+          destinationId: destination.id
+        });
+      });
+      const pcToggle = document.createElement("button");
+      pcToggle.type = "button";
+      pcToggle.className = "agent-balance-remote-action agent-balance-remote-pc-toggle";
+      pcToggle.title = pcEnabled
+        ? `Deshabilitar toda la PC ${destination.name}`
+        : `Habilitar toda la PC ${destination.name}`;
+      pcToggle.setAttribute("aria-label", pcToggle.title);
+      pcToggle.setAttribute("aria-pressed", String(pcEnabled));
+      pcToggle.classList.add(pcEnabled
+        ? "agent-balance-remote-action--enabled"
+        : "agent-balance-remote-action--disabled");
+      pcToggle.append(createRemoteBalanceActionIcon("power"));
+      pcToggle.addEventListener("click", async () => {
+        pcToggle.disabled = true;
+        try {
+          await setAgentBalanceSourceEnabled(destination.id, null, !pcEnabled);
+          await renderRemoteAgentBalanceGrid(host, remoteCreateDestinations);
+          if (!pcEnabled) {
+            void refreshAgentBalance(host, {
+              force: true,
+              destinationId: destination.id
+            });
+            void refreshMultiPanelAgentBalance(host, {
+              force: true,
+              destinationId: destination.id
+            });
+          }
+        } catch (error) {
+          console.error("[Ganamos balance extension] No se pudo actualizar la excepción de balance.", error);
+          pcToggle.disabled = false;
+          showToast(
+            host,
+            "Balances",
+            error.message || "No se pudo actualizar la excepción de la PC.",
+            "error"
+          );
+        }
+      });
+      pcActions.append(pcRefresh, pcToggle);
+      header.append(name, pcActions);
+      card.append(header);
+
+      const platforms = document.createElement("div");
+      platforms.className = "agent-balance-remote-platforms";
+      for (const [platform, platformName] of [
+        ["ganamos", "Ganamos"],
+        ["multipanel", "MultiPanel"]
+      ]) {
+        const enabled = isAgentBalanceSourceEnabled(destination.id, platform);
+        const row = document.createElement("div");
+        row.className = "agent-balance-remote-platform";
+        row.dataset.platform = platform;
+        row.classList.toggle("is-disabled", !enabled);
+        const reading = getRemoteAgentBalanceReading(destination.id, platform);
+        const state = !enabled
+          ? "disabled"
+          : reading?.loading
+            ? "loading"
+            : reading?.error
+              ? "error"
+              : Number.isFinite(reading?.balance)
+                ? "ready"
+                : "idle";
+        row.dataset.state = state;
+        const status = document.createElement("span");
+        status.className = "agent-balance-remote-platform-status";
+        status.setAttribute("aria-hidden", "true");
+        const label = document.createElement("span");
+        label.className = "agent-balance-remote-platform-label";
+        label.textContent = platformName;
+        const amount = document.createElement("span");
+        amount.className = "agent-balance-remote-platform-amount";
+        amount.dataset.platform = platform;
+        amount.setAttribute("aria-live", "polite");
+        amount.addEventListener("click", () =>
+          void copyAgentBalanceAmount(host, amount));
+        if (!enabled) {
+          amount.textContent = "Deshabilitado";
+          amount.title = `${platformName} deshabilitado para ${destination.name}`;
+        } else if (reading?.loading) {
+          amount.textContent = "Actualizando...";
+          amount.title = `${platformName}: actualizando...`;
+        } else if (reading?.error) {
+          amount.textContent = "Error";
+          amount.title = `${platformName}: ${reading.error}`;
+          amount.classList.add("agent-balance-error");
+        } else if (Number.isFinite(reading?.balance)) {
+          amount.textContent = `$${formatCurrency(reading.balance)}`;
+          amount.title = `${platformName}: $${formatCurrency(reading.balance)}`;
+          setAgentBalanceThreshold(amount, platform, reading.balance);
+        } else {
+          amount.textContent = "Sin consulta";
+          amount.title = `${platformName}: sin consulta`;
+        }
+        const actions = document.createElement("div");
+        actions.className = "agent-balance-remote-platform-actions";
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "agent-balance-remote-action";
+        toggle.title = enabled
+          ? `Deshabilitar ${platformName} en ${destination.name}`
+          : `Habilitar ${platformName} en ${destination.name}`;
+        toggle.setAttribute("aria-label", toggle.title);
+        toggle.setAttribute("aria-pressed", String(enabled));
+        toggle.classList.add(enabled
+          ? "agent-balance-remote-action--enabled"
+          : "agent-balance-remote-action--disabled");
+        toggle.disabled = !pcEnabled;
+        toggle.addEventListener("click", async () => {
+          toggle.disabled = true;
+          try {
+            await setAgentBalanceSourceEnabled(destination.id, platform, !enabled);
+            await renderRemoteAgentBalanceGrid(host, remoteCreateDestinations);
+            if (!enabled) {
+              if (platform === "ganamos") {
+                void refreshAgentBalance(host, {
+                  force: true,
+                  destinationId: destination.id
+                });
+              } else {
+                void refreshMultiPanelAgentBalance(host, {
+                  force: true,
+                  destinationId: destination.id
+                });
+              }
+            }
+          } catch (error) {
+            console.error("[Ganamos balance extension] No se pudo actualizar la excepción de plataforma.", error);
+            toggle.disabled = false;
+            showToast(
+              host,
+              "Balances",
+              error.message || "No se pudo actualizar la excepción de plataforma.",
+              "error"
+            );
+          }
+        });
+        toggle.append(createRemoteBalanceActionIcon("power"));
+        const refresh = document.createElement("button");
+        refresh.type = "button";
+        refresh.className = "agent-balance-remote-action agent-balance-remote-refresh";
+        refresh.title = `Actualizar ${platformName} en ${destination.name}`;
+        refresh.setAttribute("aria-label", refresh.title);
+        refresh.disabled = !enabled || reading?.loading;
+        refresh.addEventListener("click", () => {
+          if (platform === "ganamos") {
+            void refreshAgentBalance(host, {
+              force: true,
+              destinationId: destination.id
+            });
+          } else {
+            void refreshMultiPanelAgentBalance(host, {
+              force: true,
+              destinationId: destination.id
+            });
+          }
+        });
+        refresh.append(createRemoteBalanceActionIcon("refresh"));
+        actions.append(toggle, refresh);
+        row.append(status, label, amount, actions);
+        platforms.append(row);
+      }
+      card.append(platforms);
+      remoteGrid.append(card);
+    }
+    setAgentBalancePanelWidth(
+      host,
+      agentBalanceView === "minimized",
+      Object.keys(agentBalanceErrors).length > 0
+    );
+    setAgentBalanceView(host, agentBalanceView);
+  }
+
+  async function renderRemoteAgentBalances(host, platform, destinations, { force = false } = {}) {
+    await loadAgentBalanceSourcePolicy();
+    const enabledDestinations = destinations.filter((destination) =>
+      isAgentBalanceSourceEnabled(destination.id, platform));
+    for (const destination of enabledDestinations) {
+      setRemoteAgentBalanceReading(destination.id, platform, {
+        balance: null,
+        error: null,
+        loading: true,
+        observedAt: Date.now()
+      });
+    }
+    await renderRemoteAgentBalanceGrid(host, remoteCreateDestinations);
+
     if (platformOutageConfig[platform]) {
+      for (const destination of enabledDestinations) {
+        setRemoteAgentBalanceReading(destination.id, platform, {
+          balance: null,
+          error: "Plataforma marcada como caída",
+          loading: false,
+          observedAt: Date.now()
+        });
+      }
+      await renderRemoteAgentBalanceGrid(host, remoteCreateDestinations);
       setAgentBalanceUnavailable(host, platform);
       return;
     }
-    const results = await Promise.all(destinations.map(async (destination) => {
+
+    const results = await Promise.all(enabledDestinations.map(async (destination) => {
       try {
         const response = await chrome.runtime.sendMessage({
           type: "REMOTE_AGENT_BALANCE_REQUEST",
-          data: { destinationId: destination.id, platform }
+          data: {
+            destinationId: destination.id,
+            platform,
+            ...(force ? { force: true } : {})
+          }
         });
         if (!response?.ok) throw new Error(response?.error || "No se pudo consultar el balance.");
         const balance = Number(response.balance);
         if (!Number.isFinite(balance)) throw new Error("La PC devolvió un balance no numérico.");
         return { destination, balance, error: null };
       } catch (error) {
-        return { destination, balance: null, error: error.message || "Error al consultar el balance." };
+        return {
+          destination,
+          balance: null,
+          error: error.message || "Error al consultar el balance."
+        };
       }
     }));
 
-    if (platformOutageConfig[platform]) {
-      setAgentBalanceUnavailable(host, platform);
-      return;
+    for (const { destination, balance, error } of results) {
+      setRemoteAgentBalanceReading(destination.id, platform, {
+        balance,
+        error,
+        loading: false,
+        observedAt: Date.now()
+      });
     }
-    const readings = results.map(({ balance, error }) =>
-      balance === null ? "Error" : `$${formatCurrency(balance)}`);
-    const names = results.map(({ destination }) => destination.name);
+    await renderRemoteAgentBalanceGrid(host, remoteCreateDestinations);
+
     const failures = results.filter(({ error }) => error);
-    const availableBalances = results
-      .map(({ balance }) => balance)
-      .filter((balance) => Number.isFinite(balance));
-    setAgentBalanceThreshold(
-      amount,
-      platform,
-      failures.length || !availableBalances.length ? null : Math.min(...availableBalances)
-    );
     if (failures.length) {
       setAgentBalanceError(host, platform);
       reportAgentBalanceError(
@@ -6697,11 +7101,6 @@
       setAgentBalanceError(host, platform);
       clearAgentBalanceErrorToast(platform);
     }
-    amount.classList.toggle("agent-balance-error", failures.length > 0);
-    amount.textContent = readings.join(" / ");
-    amount.title = results.map(({ destination, balance, error }) =>
-      `${destination.name}: ${error || `$${formatCurrency(balance)}`}`).join("\n");
-    label.title = `${platform === "ganamos" ? "Ganamos" : "MultiPanel"}: ${names.join(" / ")}`;
   }
 
   async function renderAgentMovements(host, view = agentBalanceView) {
@@ -9856,6 +10255,7 @@
     host.id = AGENT_BALANCE_HOST_ID;
     host.style.left = "68px";
     host.style.top = "2px";
+    host.dataset.chatOpen = "true";
     setAgentBalancePanelWidth(
       host,
       agentBalanceView === "minimized",
@@ -9893,6 +10293,7 @@
     toggle.type = "button";
     toggle.className = "agent-balance-toggle";
     toggle.addEventListener("click", async () => {
+      if (hasConfiguredRemoteDestinations()) return;
       const view = getNextAgentBalanceView(agentBalanceView);
       setAgentBalanceView(host, view);
       try {
@@ -9945,9 +10346,17 @@
     const errorView = document.createElement("div");
     errorView.className = "agent-balance-error-view";
     errorView.hidden = true;
-    card.append(toggle, rows, movementView, errorView);
+    const remoteGrid = document.createElement("div");
+    remoteGrid.className = "agent-balance-remote-grid";
+    remoteGrid.hidden = true;
+    card.append(toggle, rows, remoteGrid, movementView, errorView);
     shadow.append(stylesheet, card);
     document.documentElement.append(host);
+    void loadAgentBalanceSourcePolicy()
+      .catch((error) => console.error(
+        "[Ganamos balance extension] No se pudo cargar la configuración de fuentes de balance.",
+        error
+      ));
     stateStorage.get(["agentBalanceView", "agentBalancesMinimized"])
       .then(({ agentBalanceView: storedView, agentBalancesMinimized }) => {
         const view = AGENT_BALANCE_VIEWS.includes(storedView)
@@ -10038,11 +10447,10 @@
     }
   }
 
-  async function refreshAgentBalance(host = createAgentBalancePanel(), { force = false } = {}) {
-    if (platformOutageConfig.ganamos) {
-      setAgentBalanceUnavailable(host, "ganamos");
-      return;
-    }
+  async function refreshAgentBalance(
+    host = createAgentBalancePanel(),
+    { force = false, destinationId = null } = {}
+  ) {
     if (agentBalanceLoading) return;
     const label = host.shadowRoot?.querySelector('.agent-balance-label[data-platform="ganamos"]');
     const amount = host.shadowRoot?.querySelector('.agent-balance-amount[data-platform="ganamos"]');
@@ -10060,9 +10468,19 @@
     setAgentBalanceThreshold(amount, "ganamos", null);
     try {
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
-      if (destinations.length) {
-        await renderRemoteAgentBalances(host, "ganamos", label, amount, destinations);
+      const targetDestinations = destinationId
+        ? destinations.filter((destination) => destination.id === destinationId)
+        : destinations;
+      if (destinationId && !targetDestinations.length) {
+        throw new Error("La PC elegida no está configurada.");
+      }
+      if (targetDestinations.length) {
+        await renderRemoteAgentBalances(host, "ganamos", targetDestinations, { force });
         await reportCajaRemoteBalanceNotSynced(host, "ganamos");
+        return;
+      }
+      if (platformOutageConfig.ganamos) {
+        setAgentBalanceUnavailable(host, "ganamos");
         return;
       }
       const balanceRequestedAt = Date.now();
@@ -10101,11 +10519,10 @@
     }
   }
 
-  async function refreshMultiPanelAgentBalance(host = createAgentBalancePanel(), { force = false } = {}) {
-    if (platformOutageConfig.multipanel) {
-      setAgentBalanceUnavailable(host, "multipanel");
-      return;
-    }
+  async function refreshMultiPanelAgentBalance(
+    host = createAgentBalancePanel(),
+    { force = false, destinationId = null } = {}
+  ) {
     if (multiPanelAgentBalanceLoading) return;
     const label = host.shadowRoot?.querySelector('.agent-balance-label[data-platform="multipanel"]');
     const amount = host.shadowRoot?.querySelector('.agent-balance-amount[data-platform="multipanel"]');
@@ -10123,9 +10540,19 @@
     setAgentBalanceThreshold(amount, "multipanel", null);
     try {
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
-      if (destinations.length) {
-        await renderRemoteAgentBalances(host, "multipanel", label, amount, destinations);
+      const targetDestinations = destinationId
+        ? destinations.filter((destination) => destination.id === destinationId)
+        : destinations;
+      if (destinationId && !targetDestinations.length) {
+        throw new Error("La PC elegida no está configurada.");
+      }
+      if (targetDestinations.length) {
+        await renderRemoteAgentBalances(host, "multipanel", targetDestinations, { force });
         await reportCajaRemoteBalanceNotSynced(host, "multipanel");
+        return;
+      }
+      if (platformOutageConfig.multipanel) {
+        setAgentBalanceUnavailable(host, "multipanel");
         return;
       }
       const balanceRequestedAt = Date.now();
@@ -10284,7 +10711,10 @@
       throw new Error("El usuario debe incluir al menos cuatro números consecutivos para buscar su cuenta complementaria.");
     }
 
-    await loadRemoteCreateDestinations();
+    await Promise.all([
+      loadRemoteCreateDestinations(),
+      loadAgentBalanceSourcePolicy()
+    ]);
     const profiles = [
       {
         name: "Esta PC",
@@ -10298,6 +10728,7 @@
         .filter((destination) =>
           typeof destination?.id === "string" &&
           typeof destination.name === "string" &&
+          isAgentBalanceSourceEnabled(destination.id, platform) &&
           /^[a-z]$/i.test(destination[
             platform === "ganamos" ? "ganamosSuffix" : "multiPanelSuffix"
           ] || ""))
@@ -10761,8 +11192,14 @@
     passwordResetButton.hidden = true;
     passwordResetButton.append(createPasswordResetIcon());
     passwordResetButton.addEventListener("click", () => {
-      const candidates = host.passwordResetCandidates || [];
-      openPasswordResetDialog(host, candidates.length ? candidates : null);
+      const candidates = (host.passwordResetCandidates || []).filter((candidate) =>
+        candidate.destinationId == null ||
+        isAgentBalanceSourceEnabled(candidate.destinationId, candidate.platform));
+      if (!candidates.length) {
+        passwordResetButton.hidden = true;
+        return;
+      }
+      openPasswordResetDialog(host, candidates);
     });
     withdrawalGroup.append(withdrawalButton, untrackedWithdrawalButton);
     actions.append(withdrawalGroup);
@@ -12788,7 +13225,8 @@
       await lastCreateDestinationSaveQueue;
       const [stored] = await Promise.all([
         stateStorage.get(LAST_CREATE_DESTINATION_KEY),
-        loadRemoteCreateDestinations()
+        loadRemoteCreateDestinations(),
+        loadAgentBalanceSourcePolicy()
       ]);
       if (typeof stored[LAST_CREATE_DESTINATION_KEY] === "string") {
         lastSelectedDestinationId = stored[LAST_CREATE_DESTINATION_KEY];
@@ -12807,6 +13245,8 @@
     root.replaceChildren();
 
     let selectedPlatform = forcedPlatform || "ganamos";
+    let updateGeneratedUsername = () => {};
+    let updateDestinationAvailability = () => {};
     const modal = document.createElement("div");
     modal.className = "modal";
     registerModalEscapeHandler(modal, () => {
@@ -12831,7 +13271,9 @@
     const destinations = remoteCreateDestinations.filter((destination) =>
       typeof destination?.id === "string" && typeof destination.name === "string");
     let selectedDestinationId = destinations.some(
-      (destination) => destination.id === lastSelectedDestinationId
+      (destination) =>
+        destination.id === lastSelectedDestinationId &&
+        isAgentBalanceSourceEnabled(destination.id, selectedPlatform)
     ) ? lastSelectedDestinationId : "";
     if (remoteCreateDestinations.length) {
       const destinationField = document.createElement("div");
@@ -12848,7 +13290,7 @@
         button.type = "button";
         button.textContent = destination?.name || `PC ${index}`;
         button.title = destination?.name || `PC ${index} no configurada`;
-        button.disabled = !destination;
+        button.dataset.destinationId = destination?.id || "";
         button.setAttribute(
           "aria-pressed",
           String(destination?.id === selectedDestinationId)
@@ -12879,6 +13321,29 @@
         });
         destinationButtons.append(button);
       }
+      updateDestinationAvailability = () => {
+        for (const button of destinationButtons.querySelectorAll("button")) {
+          const destination = destinations.find(
+            (item) => item.id === button.dataset.destinationId
+          );
+          const enabled = Boolean(destination &&
+            isAgentBalanceSourceEnabled(destination.id, selectedPlatform));
+          button.disabled = !enabled;
+          button.title = enabled
+            ? destination.name
+            : destination
+              ? `${destination.name}: ${selectedPlatform === "ganamos" ? "Ganamos" : "MultiPanel"} deshabilitado`
+              : `PC ${button.dataset.destinationId.slice(-1)} no configurada`;
+          button.setAttribute(
+            "aria-pressed",
+            String(enabled && destination.id === selectedDestinationId)
+          );
+          if (!enabled && destination?.id === selectedDestinationId) {
+            selectedDestinationId = "";
+          }
+        }
+        updateGeneratedUsername();
+      };
       destinationField.append(destinationLabel, destinationButtons);
       dialog.append(destinationField);
     }
@@ -12936,7 +13401,7 @@
         ? destination?.ganamosSuffix || platformSuffixes.ganamos
         : destination?.multiPanelSuffix || platformSuffixes.multipanel;
     };
-    const updateGeneratedUsername = () => {
+    updateGeneratedUsername = () => {
       usernameInput.value = getGeneratedUsername();
     };
     nicknameInput.addEventListener("input", updateGeneratedUsername);
@@ -12955,12 +13420,14 @@
           for (const option of selector.querySelectorAll("button")) {
             option.setAttribute("aria-pressed", String(option.dataset.platform === selectedPlatform));
           }
+          updateDestinationAvailability();
           updateGeneratedUsername();
         });
         selector.append(button);
       }
       dialog.insertBefore(selector, nicknameLabel);
     }
+    updateDestinationAvailability();
 
     const buttons = document.createElement("div");
     buttons.className = "dialog-actions";
@@ -13058,6 +13525,20 @@
     modal.addEventListener("click", (event) => {
       if (event.target === modal) root.replaceChildren();
     });
+
+    const handleBalanceSourcePolicyChange = (changes, areaName) => {
+      if (!modal.isConnected) {
+        stateStorage.onChanged.removeListener(handleBalanceSourcePolicyChange);
+        return;
+      }
+      if (areaName !== "local" || !changes[AGENT_BALANCE_SOURCE_POLICY_KEY]) return;
+      agentBalanceSourcePolicy = normalizeAgentBalanceSourcePolicy(
+        changes[AGENT_BALANCE_SOURCE_POLICY_KEY].newValue
+      );
+      agentBalanceSourcePolicyLoaded = true;
+      updateDestinationAvailability();
+    };
+    stateStorage.onChanged.addListener(handleBalanceSourcePolicyChange);
 
     modal.append(dialog);
     root.append(modal);
@@ -13284,6 +13765,8 @@
       result ||= {};
       result.errors ||= {};
       for (const platform of ["ganamos", "multipanel"]) {
+        if (destinationId &&
+          !isAgentBalanceSourceEnabled(destinationId, platform)) continue;
         const names = result?.[platform];
         if (!Array.isArray(names)) {
           result.errors[platform] ||= "La respuesta de búsqueda no tiene un formato válido.";
@@ -13368,6 +13851,8 @@
 
       for (const [platform, message] of Object.entries(result?.errors || {})) {
         if (!["ganamos", "multipanel"].includes(platform) || !message) continue;
+        if (destinationId &&
+          !isAgentBalanceSourceEnabled(destinationId, platform)) continue;
         console.error(`[Ganamos balance extension] No se pudieron buscar usuarios en ${name} (${platform}).`, message);
         const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
         const error = document.createElement("div");
@@ -13396,6 +13881,7 @@
     };
 
     try {
+      await loadAgentBalanceSourcePolicy();
       const stored = await stateStorage.get("remoteCreateDestinations");
       const destinations = Array.isArray(stored.remoteCreateDestinations)
         ? stored.remoteCreateDestinations.filter((destination) =>
@@ -13404,11 +13890,24 @@
       if (!isCurrentContact()) return;
 
       if (destinations.length) {
-        const results = await Promise.all(destinations.map(async (destination) => {
+        const enabledDestinations = destinations.filter((destination) =>
+          isAgentBalanceSourceEnabled(destination.id, "ganamos") ||
+          isAgentBalanceSourceEnabled(destination.id, "multipanel"));
+        if (!enabledDestinations.length) return;
+        const results = await Promise.all(enabledDestinations.map(async (destination) => {
           try {
+            const enabledPlatforms = ["ganamos", "multipanel"]
+              .filter((platform) =>
+                isAgentBalanceSourceEnabled(destination.id, platform));
             const response = await chrome.runtime.sendMessage({
               type: "REMOTE_USER_SEARCH_REQUEST",
-              data: { destinationId: destination.id, digits }
+              data: {
+                destinationId: destination.id,
+                digits,
+                ...(enabledPlatforms.length === 1
+                  ? { platform: enabledPlatforms[0] }
+                  : {})
+              }
             });
             if (!response?.ok) throw new Error(response?.error || "La búsqueda remota no se completó.");
             return { destination, result: response };
@@ -13448,11 +13947,12 @@
     const messageActionMenuOpen = [...document.querySelectorAll(
       'button[role="menuitem"][aria-label="Responder"]'
     )].some(isRenderedVisible);
-    const agentBalanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
+    const agentBalanceHost = document.getElementById(AGENT_BALANCE_HOST_ID) ||
+      createAgentBalancePanel();
     const activeBonusHost = document.getElementById(ACTIVE_BONUS_HOST_ID);
-    if (agentBalanceHost) {
-      const display = zoomViewOpen ? "none" : "";
-      if (agentBalanceHost.style.display !== display) agentBalanceHost.style.display = display;
+    if (zoomViewOpen && agentBalanceHost &&
+      agentBalanceHost.style.display !== "none") {
+      agentBalanceHost.style.display = "none";
     }
     updateActiveBonusVisibility(zoomViewOpen);
     if (zoomViewOpen) {
@@ -13464,6 +13964,26 @@
     const title = findContactTitle();
     const hasUnblockButton = Boolean(findUnblockButton());
     const isNormalChat = isNormalChatOpen(title);
+    if (agentBalanceHost) {
+      agentBalanceHost.dataset.chatOpen = String(isNormalChat);
+      const display = zoomViewOpen || isNormalChat ? "none" : "";
+      if (agentBalanceHost.style.display !== display) {
+        agentBalanceHost.style.display = display;
+      }
+      setAgentBalancePanelWidth(
+        agentBalanceHost,
+        agentBalanceView === "minimized",
+        Object.keys(agentBalanceErrors).length > 0
+      );
+      if (!agentBalanceHost.shadowRoot?.querySelector(".agent-balance-remote-grid")
+        ?.childElementCount) {
+        void renderRemoteAgentBalanceGrid(agentBalanceHost, remoteCreateDestinations)
+          .catch((error) => console.error(
+            "[Ganamos balance extension] No se pudo restaurar los balances remotos.",
+            error
+          ));
+      }
+    }
     const contactTitle = title?.textContent || "";
     const usernames = isNormalChat ? findPlatformUsernames(contactTitle) : null;
     const phone = isNormalChat
