@@ -98,7 +98,8 @@ test("loads unique versioned SQL migrations in numeric order", async () => {
     { version: 8, name: "contact_flow_event_counts" },
     { version: 9, name: "contact_flow_event_sources" },
     { version: 10, name: "stable_movement_accounts" },
-    { version: 11, name: "completed_withdrawals" }
+    { version: 11, name: "completed_withdrawals" },
+    { version: 12, name: "movement_transfer_lookup" }
   ]);
   assert.match(migrations[0].sql, /CREATE TABLE agent_movements/);
   assert.match(migrations[0].sql, /value_ciphertext BYTEA NOT NULL/);
@@ -120,6 +121,9 @@ test("loads unique versioned SQL migrations in numeric order", async () => {
   assert.match(migrations[10].sql, /CREATE TABLE completed_withdrawals/);
   assert.match(migrations[10].sql, /FOREIGN KEY \(source_profile_id, workspace_id\)/);
   assert.match(migrations[10].sql, /completed_withdrawals_by_creation/);
+  assert.match(migrations[11].sql, /agent_movements_exchange_transfer_lookup/);
+  assert.match(migrations[11].sql, /legacy_record_json->>'sourceMovementKey'/);
+  assert.match(migrations[11].sql, /legacy_record_json->>'transferType' = 'last-deposit'/);
 });
 
 test("normalizes common Argentine mobile formats to one WhatsApp number", () => {

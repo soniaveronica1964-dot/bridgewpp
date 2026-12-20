@@ -6,6 +6,7 @@ const MULTIPANEL_WEB_ORIGIN = "https://bo.casinoenvivo.club";
 const DEFAULT_AGENT_USER_ID = "38175478";
 const WHATSAPP_ORIGIN = "https://web.whatsapp.com";
 const PLATFORM_REQUEST_TIMEOUT_MS = 45_000;
+const GLOBAL_SEARCH_QUERY_MAX_LENGTH = 256;
 const DATA_HOST_NAME = "com.bridgewpp.data";
 const DATA_PROFILE_SELECTOR_KEY = "dataProfileSelector";
 const PROFILE_RUNTIME_STATE_KEYS = [
@@ -86,22 +87,33 @@ async function publishSharedBalanceState() {
   });
 }
 
-async function syncSharedBalanceState(revision) {
+async function syncSharedBalanceState(revision, globalSearchRevision) {
   const { role, token } = await getBridgeSettings();
   if (role !== "secondary" || !token) {
     throw new Error("Este perfil no está configurado como secundario.");
   }
-  if (!Number.isSafeInteger(revision) || revision < 0) {
+  if (!Number.isSafeInteger(revision) || revision < 0 ||
+    !Number.isSafeInteger(globalSearchRevision) || globalSearchRevision < 0) {
     throw new Error("La revisión del estado compartido del balance no es válida.");
   }
   const update = await bridgeFetch(
-    `/v1/balance-sync?revision=${revision}`,
+    `/v1/balance-sync?revision=${revision}&globalSearchRevision=${globalSearchRevision}`,
     token,
     { timeoutMs: 25_000 }
   );
-  if (!update?.ok || !Number.isSafeInteger(update.revision) || update.revision < 0) {
+  if (!update?.ok || !Number.isSafeInteger(update.revision) || update.revision < 0 ||
+    !Number.isSafeInteger(update.globalSearchRevision) ||
+    update.globalSearchRevision < 0 ||
+    typeof update.globalSearchChanged !== "boolean") {
     throw new Error("El puente devolvió una versión del balance compartido no válida.");
   }
+  if (update.globalSearchChanged && (
+    update.globalSearchRevision <= globalSearchRevision ||
+    !isValidGlobalSearchCommand(update.globalSearchCommand)
+  )) {
+    throw new Error("El puente devolvió una orden de búsqueda global no válida.");
+  }
+  if (!update.changed && !update.globalSearchChanged) return update;
   if (!update.changed) return update;
   if (!update.state || typeof update.state !== "object" || Array.isArray(update.state)) {
     throw new Error("El puente devolvió un estado compartido del balance inválido.");
@@ -1958,6 +1970,41 @@ async function syncPlatformOutageConfig(revision) {
   return update;
 }
 
+function isValidGlobalSearchCommand(command) {
+  if (!command || typeof command !== "object" || Array.isArray(command)) return false;
+  if (command.action === "end") return Object.keys(command).length === 1;
+  return command.action === "search" &&
+    Object.keys(command).length === 2 &&
+    typeof command.query === "string" &&
+    command.query.trim() === command.query &&
+    command.query.length > 0 &&
+    command.query.length <= GLOBAL_SEARCH_QUERY_MAX_LENGTH &&
+    !/[\u0000-\u001f\u007f]/.test(command.query);
+}
+
+async function publishGlobalSearch(message) {
+  const { role, token } = await getBridgeSettings();
+  if (role !== "primary" || !token) {
+    throw new Error("Este perfil no está configurado como principal.");
+  }
+  const command = {
+    action: message.action,
+    ...(message.action === "search" ? { query: message.query } : {})
+  };
+  if (!isValidGlobalSearchCommand(command)) {
+    throw new Error("La orden de búsqueda global no es válida.");
+  }
+  const result = await bridgeFetch("/v1/global-search", token, {
+    method: "POST",
+    timeoutMs: 10_000,
+    body: command
+  });
+  if (!result?.ok || !Number.isSafeInteger(result.revision) || result.revision < 1) {
+    throw new Error(result?.error || "El puente no confirmó la orden de búsqueda global.");
+  }
+  return result;
+}
+
 async function syncActiveBonusConfig(revision, profileId, profileName) {
   const { role, token } = await getBridgeSettings();
   if (role !== "secondary" || !token) {
@@ -3205,12 +3252,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: "Solicitud de sincronización no válida." });
       return;
     }
-    syncSharedBalanceState(message.revision)
+    syncSharedBalanceState(message.revision, message.globalSearchRevision)
       .then(sendResponse)
       .catch((error) => sendResponse({
         ok: false,
         error: error.message || "No se pudo recibir el balance compartido."
       }));
+    return true;
+  }
+
+  if (message?.type === "BRIDGE_GLOBAL_SEARCH_PUBLISH") {
+    if (!isWhatsAppSender(sender)) {
+      sendResponse({ ok: false, error: "Solicitud de búsqueda global no válida." });
+      return;
+    }
+    publishGlobalSearch(message)
+      .then(sendResponse)
+      .catch((error) => sendResponse({
+        ok: false,
+        error: error.message || "No se pudo enviar la búsqueda global a los perfiles secundarios."
+      }));
+    return true;
+  }
+
+  if (message?.type === "GLOBAL_SEARCH_LOCAL_APPLY") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number") {
+      sendResponse({ ok: false, error: "Origen no autorizado para ejecutar la búsqueda global." });
+      return;
+    }
+    const command = {
+      action: message.action,
+      ...(message.action === "search" ? { query: message.query } : {})
+    };
+    if (!isValidGlobalSearchCommand(command)) {
+      sendResponse({ ok: false, error: "La orden de búsqueda global recibida no es válida." });
+      return;
+    }
+    getBridgeSettings().then(({ role }) => {
+      if (role !== "secondary") {
+        throw new Error("Solo un perfil secundario puede recibir esta orden del bridge.");
+      }
+      return chrome.tabs.sendMessage(sender.tab.id, {
+        type: "GLOBAL_SEARCH_LOCAL_APPLY",
+        ...command
+      });
+    }).then((result) => {
+      if (!result?.ok) {
+        throw new Error(result?.error || "No se pudo aplicar la búsqueda en WhatsApp Web.");
+      }
+      sendResponse(result);
+    }).catch((error) => sendResponse({
+      ok: false,
+      error: error.message || "No se pudo aplicar la búsqueda en WhatsApp Web."
+    }));
     return true;
   }
 

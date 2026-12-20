@@ -217,14 +217,39 @@
 
   async function runSecondaryBalanceSyncBridge() {
     let revision = 0;
+    let globalSearchRevision = 0;
     while (true) {
       try {
         const update = await sendRuntimeMessage({
           type: "BRIDGE_BALANCE_SYNC_POLL",
-          revision
+          revision,
+          globalSearchRevision
         });
         if (!update?.ok) {
           throw new Error(update?.error || "No se pudo consultar el balance compartido.");
+        }
+        if (typeof update.globalSearchChanged !== "boolean" ||
+          !Number.isSafeInteger(update.globalSearchRevision) ||
+          update.globalSearchRevision < 0) {
+          throw new Error("El puente devolvió una revisión de búsqueda global no válida.");
+        }
+        if (update.globalSearchChanged) {
+          const command = update.globalSearchCommand;
+          if (update.globalSearchRevision <= globalSearchRevision ||
+            !command || typeof command !== "object" ||
+            !["search", "end"].includes(command.action) ||
+            command.action === "search" &&
+              (typeof command.query !== "string" || !command.query.trim())) {
+            throw new Error("El puente devolvió una orden de búsqueda global incompleta.");
+          }
+          const applied = await sendRuntimeMessage({
+            type: "GLOBAL_SEARCH_LOCAL_APPLY",
+            ...command
+          });
+          if (!applied?.ok) {
+            throw new Error(applied?.error || "No se pudo aplicar la búsqueda global en este perfil.");
+          }
+          globalSearchRevision = update.globalSearchRevision;
         }
         if (update.changed && update.state && typeof update.state === "object") {
           for (const platform of ["ganamos", "multipanel"]) {

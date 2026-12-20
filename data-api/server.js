@@ -7,7 +7,7 @@ const { parsePhoneNumberFromString } = require("libphonenumber-js");
 const { canonicalJson, decryptValue, encryptValue, sha256Hex, validatePayload } = require("./archive");
 
 const API_VERSION = 1;
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 const CONTACT_FLOW_MESSAGE_MAX_AGE_MS = 45 * 60_000;
 const CONTACT_FLOW_FUTURE_TIMESTAMP_TOLERANCE_MS = 30_000;
 const CONTACT_FLOW_COUNTED_NUMBER_TTL_MS = 12 * 60 * 60 * 1000;

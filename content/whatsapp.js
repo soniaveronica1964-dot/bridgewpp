@@ -4,6 +4,7 @@
   const CONTACT_FLOW_COUNTER_HOST_ID = "ganamos-contact-flow-counters";
   const PENDING_WITHDRAWALS_HOST_ID = "ganamos-pending-withdrawals";
   const TOP_USER_BALANCES_HOST_ID = "ganamos-top-user-balances";
+  const GLOBAL_SEARCH_HOST_ID = "bridgewpp-global-search";
   const ACTIVE_BONUS_HOST_ID = "ganamos-active-bonus";
   const CHAT_FILTER_REPLACEMENT_ID = "bridgewpp-chat-filter-replacement";
   const ARCHIVED_CHAT_BUTTON_CLONE_ID = "bridgewpp-archived-chat-button";
@@ -34,6 +35,7 @@
   const PENDING_WITHDRAWALS_KEY = "pendingWithdrawals";
   const TOP_USER_WITHDRAWAL_WINDOW_MS = 24 * 60 * 60 * 1000;
   const TOP_USER_BALANCES_AUTO_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+  const GLOBAL_SEARCH_QUERY_MAX_LENGTH = 256;
   const PENDING_WITHDRAWAL_MESSAGE_MAX_AGE_MS = 60_000;
   const PENDING_WITHDRAWAL_BALANCE_THRESHOLD = 10_000;
   const AGENT_BALANCE_AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
@@ -126,9 +128,13 @@
   let topUserBalancesToggle = null;
   let topUserBalancesRefreshButton = null;
   let topUserBalancesWithdrawalFilterButton = null;
+  let globalSearchControl = null;
+  let globalSearchActive = false;
+  let globalSearchBusy = false;
   const pendingWithdrawalCompletions = new Set();
   let contactVisualTags = {};
   let activeBonusConfigCache = null;
+  let activeBonusConfigLoaded = false;
   let activeBonusConfigLoadPromise = null;
   const blockedUserAccountSettings = new Set();
   const loadedBlockedUserAccountSettings = new Set();
@@ -213,7 +219,8 @@
     "multiPanelLegacySuffixes",
     ACTIVE_BONUS_CONFIG_KEY,
     DEFAULT_WITHDRAWAL_LIMIT_KEY,
-    AGENT_BALANCE_THRESHOLDS_KEY
+    AGENT_BALANCE_THRESHOLDS_KEY,
+    "bridgeRole"
   ])
     .then(({
       ganamosSuffix,
@@ -222,7 +229,8 @@
       multiPanelLegacySuffixes,
       activeBonusConfig,
       defaultWithdrawalLimit: storedDefaultWithdrawalLimit,
-      [AGENT_BALANCE_THRESHOLDS_KEY]: storedAgentBalanceThresholds
+      [AGENT_BALANCE_THRESHOLDS_KEY]: storedAgentBalanceThresholds,
+      bridgeRole
     }) => {
       defaultWithdrawalLimit = Number.isFinite(storedDefaultWithdrawalLimit) && storedDefaultWithdrawalLimit >= 0
         ? storedDefaultWithdrawalLimit
@@ -241,6 +249,7 @@
       renderAgentBalanceThresholds();
       markUnreadAfterStatusUpdateEnabled =
         activeBonusConfigCache?.[MARK_UNREAD_AFTER_STATUS_UPDATE_KEY] === true;
+      activeBonusConfigLoaded = true;
       updatePlatformSuffixes(
         ganamosSuffix,
         multiPanelSuffix,
@@ -249,6 +258,7 @@
       );
       scheduleUpdate();
       scheduleContactTagScan();
+      if (bridgeRole === "primary") createGlobalSearchControl();
     })
     .catch((error) => console.error("[Ganamos balance extension] No se pudieron cargar los sufijos de plataformas.", error));
 
@@ -268,6 +278,7 @@
         activeBonusConfigCache?.[
           MARK_UNREAD_AFTER_STATUS_UPDATE_KEY
         ] === true;
+      activeBonusConfigLoaded = true;
     }
     if (areaName === "local" && changes[PENDING_WITHDRAWALS_KEY]) {
       pendingWithdrawals = normalizePendingWithdrawals(
@@ -2309,6 +2320,23 @@
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message !== "object") return false;
+    if (message.type === "GLOBAL_SEARCH_LOCAL_APPLY") {
+      const command = {
+        action: message.action,
+        ...(message.action === "search" ? { query: message.query } : {})
+      };
+      if (!isValidGlobalSearchCommand(command)) {
+        sendResponse({ ok: false, error: "La orden de búsqueda global no es válida." });
+        return true;
+      }
+      applyGlobalWhatsAppSearch(command)
+        .then(() => sendResponse({ ok: true }))
+        .catch((error) => sendResponse({
+          ok: false,
+          error: error.message || "No se pudo aplicar la búsqueda global en WhatsApp Web."
+        }));
+      return true;
+    }
     handleSharedAgentBalanceUpdate(message);
     if (message.type === "GANAMOS_SHARED_BALANCE_UPDATE") {
       sendResponse({ ok: true });
@@ -3496,6 +3524,341 @@
       host.style.top = "12px";
       host.style.right = "12px";
     }
+    updateGlobalSearchPosition();
+  }
+
+  function updateGlobalSearchPosition() {
+    const control = globalSearchControl;
+    const balanceHost = topUserBalancesPanel?.host;
+    if (!control || !balanceHost) return;
+    control.host.style.display = balanceHost.style.display === "none" || topUserBalancesExpanded
+      ? "none"
+      : "";
+    control.host.style.top = balanceHost.style.top || "12px";
+    const balanceRight = Number.parseFloat(balanceHost.style.right) || 12;
+    control.host.style.right = `${balanceRight + 48}px`;
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const hostBounds = control.host.getBoundingClientRect();
+    const chatList = document.getElementById("side");
+    const chatListBounds = chatList?.getBoundingClientRect();
+    const panelLeft = chatListBounds && isVisible(chatList)
+      ? Math.ceil(chatListBounds.right + 12)
+      : 0;
+    const availableWidth = viewportWidth - panelLeft - 12;
+    if (panelLeft > 0 && availableWidth >= 220) {
+      control.panel.style.left = `${panelLeft - hostBounds.left}px`;
+      control.panel.style.right = "auto";
+      control.panel.style.width = `${Math.min(340, availableWidth)}px`;
+      return;
+    }
+
+    const panelWidth = Math.min(340, Math.max(0, viewportWidth - 24));
+    const panelOffset = Math.max(0, 12 + panelWidth - hostBounds.right);
+    control.panel.style.left = "auto";
+    control.panel.style.right = `${-panelOffset}px`;
+    control.panel.style.width = "";
+  }
+
+  function normalizeGlobalSearchQuery(value) {
+    const query = value.trim();
+    const suffixMatch = query.match(/^(.*\d)\s*(\p{L})\2*$/iu);
+    return suffixMatch ? suffixMatch[1].trimEnd() : query;
+  }
+
+  function isValidGlobalSearchCommand(command) {
+    if (!command || typeof command !== "object" || Array.isArray(command)) return false;
+    if (command.action === "end") return Object.keys(command).length === 1;
+    return command.action === "search" &&
+      Object.keys(command).length === 2 &&
+      typeof command.query === "string" &&
+      command.query.trim() === command.query &&
+      command.query.length > 0 &&
+      command.query.length <= GLOBAL_SEARCH_QUERY_MAX_LENGTH &&
+      !/[\u0000-\u001f\u007f]/.test(command.query);
+  }
+
+  async function setGlobalSearchChatFilter(filterId) {
+    const filter = findNativeChatFilterBar()?.querySelector(`#${filterId}`);
+    if (!filter) {
+      throw new Error(`No se encontró el filtro «${filterId === "all-filter" ? "Todos" : "No leídos"}» de WhatsApp.`);
+    }
+    if (isNativeChatFilterSelected(filter)) return;
+    filter.click();
+    let attempts = 0;
+    await new Promise((resolve, reject) => {
+      const confirmSelection = () => {
+        if (isNativeChatFilterSelected(filter)) {
+          resolve();
+          return;
+        }
+        attempts += 1;
+        if (attempts >= 20) {
+          reject(new Error(`WhatsApp no activó el filtro «${filterId === "all-filter" ? "Todos" : "No leídos"}».`));
+          return;
+        }
+        window.requestAnimationFrame(confirmSelection);
+      };
+      window.requestAnimationFrame(confirmSelection);
+    });
+  }
+
+  function getGlobalSearchFields() {
+    const fields = document.querySelectorAll(
+      'input:not([type="hidden"]), textarea, [contenteditable="true"], [role="textbox"]'
+    );
+    return [...fields].filter((field) => {
+      const isEditable = field instanceof HTMLInputElement ||
+        field instanceof HTMLTextAreaElement || field.isContentEditable;
+      if (!isEditable || field.disabled || field.readOnly || !isVisible(field)) return false;
+      const metadata = getGlobalSearchMetadata(field).join(" ");
+      return /(?:buscar|search)/i.test(metadata) ||
+        field.getAttribute("data-tab") === "3";
+    });
+  }
+
+  function getGlobalSearchMetadata(element) {
+    const metadata = [];
+    for (let ancestor = element, depth = 0; ancestor && depth < 4;
+      ancestor = ancestor.parentElement, depth += 1) {
+      for (const attribute of [
+        "aria-label", "placeholder", "data-placeholder", "data-testid", "title"
+      ]) {
+        const value = ancestor.getAttribute(attribute);
+        if (value) metadata.push(value);
+      }
+      if (typeof ancestor.className === "string") metadata.push(ancestor.className);
+    }
+    return metadata;
+  }
+
+  async function ensureGlobalSearchFields() {
+    let fields = getGlobalSearchFields();
+    if (fields.length) return fields;
+    const explicitToggle = document.querySelector('[data-testid="chat-list-search"]');
+    const toggle = (isVisible(explicitToggle) && explicitToggle) ||
+      [...document.querySelectorAll('button, [role="button"]')].find((button) => {
+        if (!isVisible(button)) return false;
+        const label = [
+          button.getAttribute("aria-label"),
+          button.getAttribute("title")
+        ].filter(Boolean).join(" ").trim();
+        return /^(?:search|buscar|search chats|buscar chats|search or start a new chat|buscar o iniciar un chat)$/i
+          .test(label);
+      });
+    if (!toggle || !isVisible(toggle)) {
+      throw new Error("No se encontró el botón para abrir la búsqueda de chats de WhatsApp.");
+    }
+    toggle.click();
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      fields = getGlobalSearchFields();
+      if (fields.length) return fields;
+    }
+    throw new Error("WhatsApp no abrió el campo de búsqueda de chats.");
+  }
+
+  function setGlobalSearchFieldValue(field, value) {
+    field.focus();
+    if (field.isContentEditable) {
+      field.textContent = value;
+    } else {
+      const prototype = field instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+      const valueSetter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+      if (!valueSetter) throw new Error("No se pudo actualizar un campo de búsqueda de WhatsApp.");
+      valueSetter.call(field, value);
+    }
+    field.dispatchEvent(new InputEvent("input", {
+      bubbles: true,
+      inputType: value ? "insertText" : "deleteContentBackward",
+      data: value || null
+    }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  async function loadMarkUnreadSettingIfNeeded() {
+    if (activeBonusConfigLoaded) return;
+    const stored = await stateStorage.get(ACTIVE_BONUS_CONFIG_KEY);
+    const config = stored[ACTIVE_BONUS_CONFIG_KEY];
+    activeBonusConfigCache = config == null ? null : validateActiveBonusConfig(config) || null;
+    markUnreadAfterStatusUpdateEnabled =
+      activeBonusConfigCache?.[MARK_UNREAD_AFTER_STATUS_UPDATE_KEY] === true;
+    activeBonusConfigLoaded = true;
+  }
+
+  async function applyGlobalWhatsAppSearch(command) {
+    if (command.action === "search") {
+      await setGlobalSearchChatFilter("all-filter");
+      const fields = await ensureGlobalSearchFields();
+      for (const field of fields) setGlobalSearchFieldValue(field, command.query);
+      return;
+    }
+
+    const fields = getGlobalSearchFields();
+    for (const field of fields) setGlobalSearchFieldValue(field, "");
+    await loadMarkUnreadSettingIfNeeded();
+    await setGlobalSearchChatFilter(
+      markUnreadAfterStatusUpdateEnabled ? "label_item_1" : "all-filter"
+    );
+    if (globalSearchControl) globalSearchControl.input.value = "";
+  }
+
+  function renderGlobalSearchControl() {
+    if (!globalSearchControl) return;
+    globalSearchControl.finishButton.hidden = !globalSearchActive;
+    globalSearchControl.searchButton.disabled = globalSearchBusy;
+    globalSearchControl.finishButton.disabled = globalSearchBusy;
+  }
+
+  async function executeGlobalSearchCommand(command) {
+    if (!globalSearchControl || globalSearchBusy) return;
+    globalSearchBusy = true;
+    renderGlobalSearchControl();
+    let localError = null;
+    let bridgeError = null;
+    try {
+      await applyGlobalWhatsAppSearch(command);
+    } catch (error) {
+      localError = error.message || "No se pudo aplicar la búsqueda en este perfil.";
+      console.error("[Ganamos balance extension] No se pudo aplicar la búsqueda global en el perfil principal.", error);
+    }
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: "BRIDGE_GLOBAL_SEARCH_PUBLISH",
+        ...command
+      });
+      if (!response?.ok) {
+        throw new Error(response?.error || "No se pudo enviar la orden a los perfiles secundarios.");
+      }
+    } catch (error) {
+      bridgeError = error.message || "No se pudo enviar la orden a los perfiles secundarios.";
+      console.error("[Ganamos balance extension] No se pudo publicar la búsqueda global en el bridge.", error);
+    }
+    globalSearchActive = command.action === "search" || Boolean(localError || bridgeError);
+    if (!localError && !bridgeError) {
+      globalSearchControl.status.textContent = command.action === "search"
+        ? "Búsqueda aplicada en este perfil y enviada a los secundarios."
+        : "Búsqueda terminada en este perfil y enviada a los secundarios.";
+    } else {
+      const failures = [
+        localError && `Este perfil: ${localError}`,
+        bridgeError && `Bridge: ${bridgeError}`
+      ].filter(Boolean);
+      globalSearchControl.status.textContent = `Operación parcial. ${failures.join(" ")}`;
+    }
+    globalSearchBusy = false;
+    renderGlobalSearchControl();
+  }
+
+  function createGlobalSearchControl() {
+    if (globalSearchControl || document.getElementById(GLOBAL_SEARCH_HOST_ID)) return;
+    const host = document.createElement("div");
+    host.id = GLOBAL_SEARCH_HOST_ID;
+    host.style.position = "fixed";
+    host.style.top = "12px";
+    host.style.right = "60px";
+    host.style.left = "auto";
+    host.style.width = "44px";
+    host.style.height = "44px";
+    host.style.overflow = "visible";
+    const shadow = host.attachShadow({ mode: "open" });
+    for (const eventName of ["click", "mousedown", "pointerdown"]) {
+      shadow.addEventListener(eventName, (event) => event.stopPropagation());
+    }
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = chrome.runtime.getURL("styles/whatsapp.css");
+    stylesheet.addEventListener("error", () => console.error(
+      "[Ganamos balance extension] No se pudo cargar styles/whatsapp.css para la búsqueda global."
+    ), { once: true });
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "global-search-trigger";
+    trigger.title = "Buscar en todos los perfiles";
+    trigger.setAttribute("aria-label", trigger.title);
+    trigger.setAttribute("aria-expanded", "false");
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const iconPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    iconPath.setAttribute("d", "m20 20-4.2-4.2M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z");
+    icon.append(iconPath);
+    trigger.append(icon);
+    const panel = document.createElement("section");
+    panel.className = "global-search-panel";
+    panel.hidden = true;
+    panel.setAttribute("aria-label", "Búsqueda global");
+    const title = document.createElement("h2");
+    title.textContent = "Buscar en todos";
+    const description = document.createElement("p");
+    description.className = "global-search-description";
+    description.textContent = "La búsqueda se aplica en este WhatsApp y en los perfiles secundarios.";
+    const form = document.createElement("form");
+    const label = document.createElement("label");
+    label.textContent = "Usuario o números";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = GLOBAL_SEARCH_QUERY_MAX_LENGTH;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = "Escribí el usuario o número";
+    label.append(input);
+    const actions = document.createElement("div");
+    actions.className = "global-search-actions";
+    const searchButton = document.createElement("button");
+    searchButton.type = "submit";
+    searchButton.className = "global-search-submit";
+    searchButton.textContent = "Buscar en todos";
+    const finishButton = document.createElement("button");
+    finishButton.type = "button";
+    finishButton.className = "global-search-finish";
+    finishButton.textContent = "Terminar búsqueda";
+    finishButton.hidden = true;
+    const status = document.createElement("p");
+    status.className = "global-search-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    actions.append(searchButton, finishButton);
+    form.append(label, actions, status);
+    panel.append(title, description, form);
+    trigger.addEventListener("click", () => {
+      panel.hidden = !panel.hidden;
+      trigger.setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden) {
+        updateGlobalSearchPosition();
+        input.focus();
+      }
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const query = normalizeGlobalSearchQuery(input.value);
+      if (!query) {
+        status.textContent = "Ingresá un usuario o número para buscar.";
+        return;
+      }
+      if (query.length > GLOBAL_SEARCH_QUERY_MAX_LENGTH) {
+        status.textContent = "La búsqueda no puede superar 256 caracteres.";
+        return;
+      }
+      void executeGlobalSearchCommand({ action: "search", query });
+    });
+    finishButton.addEventListener("click", () => {
+      void executeGlobalSearchCommand({ action: "end" });
+    });
+    shadow.append(stylesheet, trigger, panel);
+    document.documentElement.append(host);
+    globalSearchControl = {
+      host,
+      trigger,
+      panel,
+      input,
+      searchButton,
+      finishButton,
+      status
+    };
+    updateGlobalSearchPosition();
+    renderGlobalSearchControl();
   }
 
   function scheduleTopUserBalancesAutoRefresh() {
@@ -13620,7 +13983,10 @@
     subtree: true,
     characterData: true
   });
-  window.addEventListener("resize", scheduleUpdate);
+  window.addEventListener("resize", () => {
+    scheduleUpdate();
+    updateTopUserBalancesPosition();
+  });
   window.addEventListener("scroll", scheduleUpdate, true);
   window.addEventListener("auxclick", handleChatMouseSideButton, true);
   for (const eventName of [

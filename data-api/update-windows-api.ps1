@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$requiredSchemaVersion = 11
+$requiredSchemaVersion = 12
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principalCheck = [Security.Principal.WindowsPrincipal]::new($identity)

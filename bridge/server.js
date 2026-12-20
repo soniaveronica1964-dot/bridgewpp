@@ -12,6 +12,7 @@ const REMOTE_CREATE_PORT = 32146;
 const REQUEST_TIMEOUT_MS = 90_000;
 const POLL_TIMEOUT_MS = 20_000;
 const REMOTE_REQUEST_MAX_AGE_MS = 5 * 60_000;
+const GLOBAL_SEARCH_QUERY_MAX_LENGTH = 256;
 const STATUS_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const STATUS_REQUEST_MAX_BYTES = Math.ceil(STATUS_IMAGE_MAX_BYTES / 3) * 4 + 64 * 1024;
 const STATUS_OPERATION_TRACKING_TTL_MS = 24 * 60 * 60_000;
@@ -48,6 +49,8 @@ let hiddenAdvertisingProfiles = [];
 let hiddenAdvertisingProfilesRevision = 0;
 let sharedBalanceState = { ganamos: null, multipanel: null };
 let sharedBalanceRevision = 0;
+let globalSearchRevision = 0;
+let globalSearchCommand = null;
 const queuedRequests = [];
 const waitingPolls = [];
 const waitingBonusConfigPolls = [];
@@ -215,33 +218,42 @@ function isValidSharedBalanceState(state) {
   );
 }
 
-function waitForSharedBalanceState(response, origin, revision) {
+function getSharedBalanceUpdate(changed, globalSearchChanged) {
+  return {
+    ok: true,
+    revision: sharedBalanceRevision,
+    changed,
+    state: sharedBalanceState,
+    globalSearchRevision,
+    globalSearchChanged,
+    globalSearchCommand
+  };
+}
+
+function waitForSharedBalanceState(
+  response,
+  origin,
+  revision,
+  requestedGlobalSearchRevision
+) {
   const currentState = JSON.stringify(sharedBalanceState);
-  if (revision < sharedBalanceRevision) {
-    sendJson(response, 200, {
-      ok: true,
-      revision: sharedBalanceRevision,
-      changed: true,
-      state: sharedBalanceState
-    }, origin);
+  if (revision < sharedBalanceRevision ||
+    requestedGlobalSearchRevision < globalSearchRevision) {
+    sendJson(response, 200, getSharedBalanceUpdate(
+      revision < sharedBalanceRevision,
+      requestedGlobalSearchRevision < globalSearchRevision
+    ), origin);
     return;
   }
   const poll = {
-    finish: () => sendJson(response, 200, {
-      ok: true,
-      revision: sharedBalanceRevision,
-      changed: currentState !== JSON.stringify(sharedBalanceState),
-      state: sharedBalanceState
-    }, origin),
+    finish: () => sendJson(response, 200, getSharedBalanceUpdate(
+      currentState !== JSON.stringify(sharedBalanceState),
+      requestedGlobalSearchRevision !== globalSearchRevision
+    ), origin),
     timer: setTimeout(() => {
       const index = waitingBalanceSyncPolls.indexOf(poll);
       if (index !== -1) waitingBalanceSyncPolls.splice(index, 1);
-      sendJson(response, 200, {
-        ok: true,
-        revision: sharedBalanceRevision,
-        changed: false,
-        state: sharedBalanceState
-      }, origin);
+      sendJson(response, 200, getSharedBalanceUpdate(false, false), origin);
     }, POLL_TIMEOUT_MS)
   };
   waitingBalanceSyncPolls.push(poll);
@@ -250,6 +262,20 @@ function waitForSharedBalanceState(response, origin, revision) {
     const index = waitingBalanceSyncPolls.indexOf(poll);
     if (index !== -1) waitingBalanceSyncPolls.splice(index, 1);
   });
+}
+
+function isValidGlobalSearchCommand(command) {
+  if (!command || typeof command !== "object" || Array.isArray(command)) return false;
+  if (command.action === "end") {
+    return Object.keys(command).length === 1;
+  }
+  return command.action === "search" &&
+    Object.keys(command).length === 2 &&
+    typeof command.query === "string" &&
+    command.query.trim() === command.query &&
+    command.query.length > 0 &&
+    command.query.length <= GLOBAL_SEARCH_QUERY_MAX_LENGTH &&
+    !/[\u0000-\u001f\u007f]/.test(command.query);
 }
 
 function validateActiveBonusConfig(config) {
@@ -947,7 +973,19 @@ async function handleRequest(request, response) {
       sendJson(response, 400, { ok: false, error: "La revisión del balance compartido no es válida." }, origin);
       return;
     }
-    waitForSharedBalanceState(response, origin, revision);
+    const requestedGlobalSearchRevision =
+      Number(url.searchParams.get("globalSearchRevision") || 0);
+    if (!Number.isSafeInteger(requestedGlobalSearchRevision) ||
+      requestedGlobalSearchRevision < 0) {
+      sendJson(response, 400, { ok: false, error: "La revisión de búsqueda global no es válida." }, origin);
+      return;
+    }
+    waitForSharedBalanceState(
+      response,
+      origin,
+      revision,
+      requestedGlobalSearchRevision
+    );
     return;
   }
 
@@ -1021,6 +1059,32 @@ async function handleRequest(request, response) {
       }
     }
     sendJson(response, 200, { ok: true, revision: hiddenAdvertisingProfilesRevision }, origin);
+    return;
+  }
+
+  if (url.pathname === "/v1/global-search" && request.method === "POST") {
+    if (role !== "primary") {
+      sendJson(response, 403, { ok: false, error: "Solo el perfil principal puede iniciar una búsqueda global." }, origin);
+      return;
+    }
+    let body;
+    try {
+      body = await readJson(request, 4096);
+    } catch (error) {
+      sendJson(response, 400, { ok: false, error: error.message }, origin);
+      return;
+    }
+    if (!isValidGlobalSearchCommand(body)) {
+      sendJson(response, 400, { ok: false, error: "La orden de búsqueda global no es válida." }, origin);
+      return;
+    }
+    globalSearchCommand = JSON.parse(JSON.stringify(body));
+    globalSearchRevision += 1;
+    for (const poll of waitingBalanceSyncPolls.splice(0)) {
+      clearTimeout(poll.timer);
+      poll.finish();
+    }
+    sendJson(response, 200, { ok: true, revision: globalSearchRevision }, origin);
     return;
   }
 
