@@ -21,6 +21,13 @@ const PROFILE_RUNTIME_STATE_KEYS = [
 ];
 const HIDDEN_ADVERTISING_PROFILES_KEY = "hiddenAdvertisingProfiles";
 const STATUS_EXCLUDED_PROFILE_IDS_KEY = "statusExcludedProfileIds";
+const MULTIPANEL_KEEPALIVE_CONFIG_KEY = "multipanelSessionKeepaliveConfig";
+const MULTIPANEL_KEEPALIVE_STATE_KEY = "multipanelSessionKeepaliveState";
+const MULTIPANEL_KEEPALIVE_ALARM = "multipanel-session-keepalive";
+const MULTIPANEL_KEEPALIVE_WITHDRAWAL_ALARM = "multipanel-session-keepalive-withdrawal";
+const MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES = 30;
+const MULTIPANEL_KEEPALIVE_WITHDRAWAL_DELAY_MINUTES = 0.5;
+const NORMAL_TRANSACTION_WAIT_MS = 60_000;
 const SHARED_STATE_KEYS = new Set([
   "contactFlowCounters",
   "contactVisualTags",
@@ -43,6 +50,8 @@ const remoteAgentBalanceCache = new Map();
 const REMOTE_AGENT_BALANCE_CACHE_TTL_MS = 5 * 60 * 1000;
 const sharedBalanceSyncState = { ganamos: null, multipanel: null };
 let sharedBalanceSyncRevision = 0;
+let normalTransactionInProgress = 0;
+let keepaliveOperationPromise = null;
 
 function isValidSharedBalanceRecord(value) {
   return value && typeof value === "object" && value.ok === true &&
@@ -534,6 +543,271 @@ async function getPlatformSuffixes() {
     throw new Error("Los sufijos de Ganamos y MultiPanel deben ser letras distintas.");
   }
   return { ganamos, multipanel };
+}
+
+function isValidKeepaliveIdempotence(value) {
+  return typeof value === "string" && /^[a-f0-9]{32}$/i.test(value);
+}
+
+function isValidKeepaliveState(state) {
+  return state && typeof state === "object" && !Array.isArray(state) &&
+    typeof state.cycleId === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(state.cycleId) &&
+    ["deposit", "withdrawal", "completed"].includes(state.phase) &&
+    typeof state.username === "string" && state.username.trim().length > 0 &&
+    state.username.length <= 128 && !/[\u0000-\u001f\u007f]/.test(state.username) &&
+    isValidKeepaliveIdempotence(state.depositIdempotence) &&
+    isValidKeepaliveIdempotence(state.withdrawalIdempotence) &&
+    Number.isSafeInteger(state.startedAt) && state.startedAt >= 0 &&
+    Number.isSafeInteger(state.withdrawalAt) && state.withdrawalAt >= 0 &&
+    Number.isSafeInteger(state.lastRunAt) && state.lastRunAt >= 0 &&
+    state.lastResult && typeof state.lastResult === "object" &&
+    typeof state.lastResult.depositOk === "boolean" &&
+    typeof state.lastResult.withdrawalOk === "boolean" &&
+    typeof state.lastResult.error === "string";
+}
+
+async function readMultipanelKeepaliveConfig() {
+  const [stored, suffixes] = await Promise.all([
+    getExtensionState(MULTIPANEL_KEEPALIVE_CONFIG_KEY),
+    getPlatformSuffixes()
+  ]);
+  const config = stored[MULTIPANEL_KEEPALIVE_CONFIG_KEY];
+  if (!config || typeof config !== "object" || Array.isArray(config) ||
+    typeof config.enabled !== "boolean" || typeof config.username !== "string") {
+    return null;
+  }
+  const username = config.username.trim();
+  if (username.length > 128 || /[\u0000-\u001f\u007f]/.test(username) ||
+    (config.enabled && !isValidMultiPanelUsername(username, suffixes.multipanel))) {
+    return null;
+  }
+  return { enabled: config.enabled, username };
+}
+
+async function getMultipanelKeepaliveContext() {
+  const { role } = await getBridgeSettings();
+  if (!["primary", "standalone"].includes(role)) return null;
+  const config = await readMultipanelKeepaliveConfig();
+  return config?.enabled ? { role, config } : null;
+}
+
+async function clearMultipanelKeepaliveAlarms() {
+  await Promise.all([
+    chrome.alarms.clear(MULTIPANEL_KEEPALIVE_ALARM),
+    chrome.alarms.clear(MULTIPANEL_KEEPALIVE_WITHDRAWAL_ALARM)
+  ]);
+}
+
+async function ensureMultipanelKeepaliveAlarm() {
+  const { role } = await getBridgeSettings();
+  if (!["primary", "standalone"].includes(role)) {
+    await clearMultipanelKeepaliveAlarms();
+    return;
+  }
+  const config = await readMultipanelKeepaliveConfig();
+  if (!config?.enabled) {
+    await clearMultipanelKeepaliveAlarms();
+    return;
+  }
+  chrome.alarms.create(MULTIPANEL_KEEPALIVE_ALARM, {
+    delayInMinutes: MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES,
+    periodInMinutes: MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES
+  });
+}
+
+async function readMultipanelKeepaliveState() {
+  const stored = await getExtensionState(MULTIPANEL_KEEPALIVE_STATE_KEY);
+  const state = stored[MULTIPANEL_KEEPALIVE_STATE_KEY];
+  return isValidKeepaliveState(state) ? state : null;
+}
+
+function createMultipanelKeepaliveState(username, now = Date.now()) {
+  return {
+    cycleId: crypto.randomUUID(),
+    phase: "deposit",
+    username,
+    depositIdempotence: crypto.randomUUID().replace(/-/g, ""),
+    withdrawalIdempotence: crypto.randomUUID().replace(/-/g, ""),
+    startedAt: now,
+    withdrawalAt: 0,
+    lastRunAt: 0,
+    lastResult: {
+      depositOk: false,
+      withdrawalOk: false,
+      error: ""
+    }
+  };
+}
+
+async function writeMultipanelKeepaliveState(state) {
+  await setExtensionState({ [MULTIPANEL_KEEPALIVE_STATE_KEY]: state });
+}
+
+async function waitForNormalTransactions() {
+  const deadline = Date.now() + NORMAL_TRANSACTION_WAIT_MS;
+  while (normalTransactionInProgress > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (normalTransactionInProgress > 0) {
+    throw new Error("Hay una operación normal todavía en curso.");
+  }
+}
+
+function scheduleMultipanelKeepaliveWithdrawal(state) {
+  const delayMinutes = Math.max(
+    0.01,
+    (state.withdrawalAt - Date.now()) / 60_000
+  );
+  chrome.alarms.create(MULTIPANEL_KEEPALIVE_WITHDRAWAL_ALARM, {
+    delayInMinutes: delayMinutes
+  });
+}
+
+async function runMultipanelKeepaliveDeposit() {
+  const context = await getMultipanelKeepaliveContext();
+  if (!context) {
+    await clearMultipanelKeepaliveAlarms();
+    return;
+  }
+  let state = await readMultipanelKeepaliveState();
+  if (!state || state.phase === "completed" ||
+    (state.phase === "deposit" && state.username !== context.config.username)) {
+    state = createMultipanelKeepaliveState(context.config.username);
+    await writeMultipanelKeepaliveState(state);
+  }
+  if (state.phase !== "deposit") return;
+
+  try {
+    await waitForNormalTransactions();
+    await runTransactionRequest({
+      operation: "deposit",
+      platform: "multipanel",
+      nombre: context.config.username,
+      monto: "1",
+      idempotence: state.depositIdempotence
+    });
+    const now = Date.now();
+    state = {
+      ...state,
+      phase: "withdrawal",
+      withdrawalAt: now + MULTIPANEL_KEEPALIVE_WITHDRAWAL_DELAY_MINUTES * 60_000,
+      lastRunAt: now,
+      lastResult: {
+        ...state.lastResult,
+        depositOk: true,
+        error: ""
+      }
+    };
+    await writeMultipanelKeepaliveState(state);
+    scheduleMultipanelKeepaliveWithdrawal(state);
+  } catch (error) {
+    const message = error.message || "No se pudo realizar el depósito de actividad.";
+    console.warn("[Ganamos balance extension] Falló el depósito de actividad MultiPanel.", error);
+    await writeMultipanelKeepaliveState({
+      ...state,
+      lastRunAt: Date.now(),
+      lastResult: {
+        depositOk: false,
+        withdrawalOk: false,
+        error: message
+      }
+    });
+  }
+}
+
+async function runMultipanelKeepaliveWithdrawal() {
+  const context = await getMultipanelKeepaliveContext();
+  if (!context) {
+    await clearMultipanelKeepaliveAlarms();
+    return;
+  }
+  let state = await readMultipanelKeepaliveState();
+  if (!state || state.phase !== "withdrawal") return;
+  if (Date.now() < state.withdrawalAt) {
+    scheduleMultipanelKeepaliveWithdrawal(state);
+    return;
+  }
+
+  try {
+    await waitForNormalTransactions();
+    await runTransactionRequest({
+      operation: "withdrawal",
+      platform: "multipanel",
+      nombre: state.username,
+      monto: "1",
+      idempotence: state.withdrawalIdempotence
+    });
+    await writeMultipanelKeepaliveState({
+      ...state,
+      phase: "completed",
+      lastRunAt: Date.now(),
+      lastResult: {
+        depositOk: true,
+        withdrawalOk: true,
+        error: ""
+      }
+    });
+  } catch (error) {
+    const message = error.message || "No se pudo realizar el retiro de actividad.";
+    console.warn("[Ganamos balance extension] Falló el retiro de actividad MultiPanel.", error);
+    await writeMultipanelKeepaliveState({
+      ...state,
+      lastRunAt: Date.now(),
+      lastResult: {
+        depositOk: true,
+        withdrawalOk: false,
+        error: message
+      }
+    });
+  }
+}
+
+async function runMultipanelKeepaliveMain() {
+  const context = await getMultipanelKeepaliveContext();
+  if (!context) {
+    await clearMultipanelKeepaliveAlarms();
+    return;
+  }
+  const state = await readMultipanelKeepaliveState();
+  if (!state || state.phase === "completed") {
+    await runMultipanelKeepaliveDeposit();
+    return;
+  }
+  if (state.phase === "deposit") {
+    await runMultipanelKeepaliveDeposit();
+    return;
+  }
+  if (Date.now() >= state.withdrawalAt) {
+    await runMultipanelKeepaliveWithdrawal();
+  } else {
+    scheduleMultipanelKeepaliveWithdrawal(state);
+  }
+}
+
+async function runWithKeepaliveLock(operation) {
+  while (keepaliveOperationPromise) {
+    try {
+      await keepaliveOperationPromise;
+    } catch {
+      // El siguiente ciclo puede continuar aunque el anterior haya fallado.
+    }
+  }
+  const promise = operation();
+  keepaliveOperationPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (keepaliveOperationPromise === promise) keepaliveOperationPromise = null;
+  }
+}
+
+async function handleMultipanelKeepaliveAlarm(name) {
+  if (name === MULTIPANEL_KEEPALIVE_ALARM) {
+    await runWithKeepaliveLock(runMultipanelKeepaliveMain);
+  } else if (name === MULTIPANEL_KEEPALIVE_WITHDRAWAL_ALARM) {
+    await runWithKeepaliveLock(runMultipanelKeepaliveWithdrawal);
+  }
 }
 
 async function getAgentUserId(requestData) {
@@ -1410,6 +1684,9 @@ function validateTransaction(data, suffixes = { ganamos: "f", multipanel: "y" })
     Number(data.monto.replace(",", ".")) <= 0) {
     return false;
   }
+  if (data.idempotence !== undefined && !isValidKeepaliveIdempotence(data.idempotence)) {
+    return false;
+  }
   if (data.bonus == null) return true;
   return data.operation === "deposit" && data.bonus.enabled === true && data.bonus.mode === "value" &&
     typeof data.bonus.value === "string" && /^\d+(?:[.,]\d{1,2})?$/.test(data.bonus.value) &&
@@ -1491,7 +1768,9 @@ async function runTransactionRequest(data) {
 }
 
 async function runMultiPanelManualOperation(data) {
-  const idempotence = crypto.randomUUID().replace(/-/g, "");
+  const idempotence = isValidKeepaliveIdempotence(data.idempotence)
+    ? data.idempotence
+    : crypto.randomUUID().replace(/-/g, "");
   let validatedUser = takeWithdrawalUser("multipanel", data.nombre);
   let lastError;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -2623,9 +2902,15 @@ async function executeApiMessage(message) {
 }
 
 async function runInConfiguredProfile(message) {
-  const { role } = await getBridgeSettings();
-  if (role === "secondary") return sendRequestThroughBridge(message);
-  return executeApiMessage(message);
+  const isNormalTransaction = ["TRANSACTION_REQUEST", "EXCHANGE_REQUEST"].includes(message.type);
+  if (isNormalTransaction) normalTransactionInProgress += 1;
+  try {
+    const { role } = await getBridgeSettings();
+    if (role === "secondary") return sendRequestThroughBridge(message);
+    return executeApiMessage(message);
+  } finally {
+    if (isNormalTransaction) normalTransactionInProgress -= 1;
+  }
 }
 
 async function startStatusDebuggerSession(tabId) {
@@ -3390,11 +3675,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: "Solicitud de puente no válida." });
       return;
     }
-    getBridgeSettings().then(({ role }) => {
+    const isNormalTransaction = ["TRANSACTION_REQUEST", "EXCHANGE_REQUEST"]
+      .includes(message.message?.type);
+    if (isNormalTransaction) normalTransactionInProgress += 1;
+    const operation = getBridgeSettings().then(({ role }) => {
       if (role !== "primary") throw new Error("Este perfil no está configurado como principal.");
       return executeApiMessage(message.message);
-    }).then(sendResponse)
+    });
+    operation.then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error.message || "No se pudo ejecutar la solicitud en el perfil principal." }));
+    if (isNormalTransaction) {
+      void operation.then(
+        () => {
+          normalTransactionInProgress -= 1;
+        },
+        () => {
+          normalTransactionInProgress -= 1;
+        }
+      );
+    }
     return true;
   }
 
@@ -3458,6 +3757,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 extensionStateOnChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
+  if (changes[MULTIPANEL_KEEPALIVE_CONFIG_KEY] || changes.bridgeRole) {
+    void ensureMultipanelKeepaliveAlarm().catch((error) => console.error(
+      "[Ganamos balance extension] No se pudo actualizar la alarma de actividad MultiPanel.",
+      error
+    ));
+  }
   if (changes.activeBonusConfig) {
     void syncCajaSyncSettingsFromBonusConfig(changes.activeBonusConfig.newValue)
       .catch((error) => console.error(
@@ -3484,4 +3789,28 @@ extensionStateOnChanged.addListener((changes, areaName) => {
       "[Ganamos balance extension] No se pudo publicar la configuración compartida en el puente.",
       error
     ));
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name !== MULTIPANEL_KEEPALIVE_ALARM &&
+    alarm.name !== MULTIPANEL_KEEPALIVE_WITHDRAWAL_ALARM) return;
+  void handleMultipanelKeepaliveAlarm(alarm.name).catch((error) => {
+    console.error("[Ganamos balance extension] Falló el ciclo de actividad MultiPanel.", error);
+  });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void ensureMultipanelKeepaliveAlarm().catch((error) => {
+    console.error("[Ganamos balance extension] No se pudo restaurar la alarma de actividad MultiPanel.", error);
+  });
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  void ensureMultipanelKeepaliveAlarm().catch((error) => {
+    console.error("[Ganamos balance extension] No se pudo crear la alarma de actividad MultiPanel.", error);
+  });
+});
+
+void ensureMultipanelKeepaliveAlarm().catch((error) => {
+  console.error("[Ganamos balance extension] No se pudo inicializar la alarma de actividad MultiPanel.", error);
 });

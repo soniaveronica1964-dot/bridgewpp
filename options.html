@@ -555,6 +555,7 @@
       <nav class="page-nav" aria-label="Secciones de configuración">
         <a href="#profileSection">Perfil y plataformas</a>
         <a href="#cajaSyncHeading">Caja</a>
+        <a href="#keepaliveHeading">Actividad MultiPanel</a>
         <a href="#backupHeading">Respaldo</a>
         <a href="#importHeading">Importar y conectar</a>
       </nav>
@@ -699,9 +700,39 @@
             </div>
           </section>
 
-          <section class="settings-group" data-accent="remote" aria-labelledby="remoteHeading">
+          <section class="settings-group" data-accent="platforms" aria-labelledby="keepaliveHeading">
             <div class="section-heading">
               <span class="section-number" aria-hidden="true">04</span>
+              <div>
+                <h2 id="keepaliveHeading">Actividad de sesión MultiPanel</h2>
+                <p>Mantené activa la sesión con una operación automática de prueba.</p>
+              </div>
+            </div>
+            <div class="field-grid">
+              <div class="wide">
+                <label for="multipanelKeepaliveEnabled">
+                  <input id="multipanelKeepaliveEnabled" type="checkbox">
+                  Mantener activa la sesión de MultiPanel
+                </label>
+                <p id="multipanelKeepaliveRoleHint" class="hint">
+                  Solo se ejecuta en perfiles principales e independientes.
+                </p>
+              </div>
+              <div class="wide">
+                <label for="multipanelKeepaliveUsername">Usuario de prueba de MultiPanel</label>
+                <input id="multipanelKeepaliveUsername" type="text" maxlength="128"
+                  autocomplete="off" spellcheck="false">
+                <p class="hint">
+                  Cada 30 minutos se deposita $1 y, 30 segundos después, se retira $1.
+                  El usuario debe terminar con el sufijo configurado para MultiPanel.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group" data-accent="remote" aria-labelledby="remoteHeading">
+            <div class="section-heading">
+              <span class="section-number" aria-hidden="true">05</span>
               <div>
                 <h2 id="remoteHeading">Altas remotas <span class="hint">(opcional)</span></h2>
                 <p>Conectá otros equipos para crear usuarios desde este perfil.</p>

@@ -3,7 +3,7 @@
   "name": "FutureVip WhatsApp Extension",
   "version": "1.0.0",
   "description": "Consulta y opera saldos de Ganamos y MultiPanel desde WhatsApp Web.",
-  "permissions": ["nativeMessaging", "storage", "clipboardWrite", "debugger"],
+  "permissions": ["nativeMessaging", "storage", "clipboardWrite", "debugger", "alarms"],
   "host_permissions": [
     "https://web.whatsapp.com/*",
     "https://bo.casinoenvivo.club/*",

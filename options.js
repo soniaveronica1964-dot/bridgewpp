@@ -7,6 +7,9 @@ const multiPanelSuffixInput = document.querySelector("#multiPanelSuffix");
 const multiPanelLegacySuffixesInput = document.querySelector("#multiPanelLegacySuffixes");
 const userCreationPasswordInput = document.querySelector("#userCreationPassword");
 const defaultWithdrawalLimitInput = document.querySelector("#defaultWithdrawalLimit");
+const multipanelKeepaliveEnabledInput = document.querySelector("#multipanelKeepaliveEnabled");
+const multipanelKeepaliveUsernameInput = document.querySelector("#multipanelKeepaliveUsername");
+const multipanelKeepaliveRoleHint = document.querySelector("#multipanelKeepaliveRoleHint");
 const agentBalanceThresholdInputs = {
   ganamos: {
     yellow: document.querySelector("#ganamosBalanceYellow"),
@@ -20,6 +23,7 @@ const agentBalanceThresholdInputs = {
   }
 };
 const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
+const MULTIPANEL_KEEPALIVE_CONFIG_KEY = "multipanelSessionKeepaliveConfig";
 const DEFAULT_AGENT_BALANCE_THRESHOLDS = {
   ganamos: { yellow: 0, orange: 0, red: 0 },
   multipanel: { yellow: 0, orange: 0, red: 0 }
@@ -109,6 +113,7 @@ function validateAgentBalanceThresholds(thresholds) {
     Object.keys(thresholds).some((platform) => !["ganamos", "multipanel"].includes(platform))) {
     throw new Error("La configuración de umbrales de balance no es válida.");
   }
+
   const normalized = {};
   for (const platform of ["ganamos", "multipanel"]) {
     const values = thresholds[platform];
@@ -129,6 +134,22 @@ function validateAgentBalanceThresholds(thresholds) {
     };
   }
   return normalized;
+}
+
+function normalizeMultipanelKeepaliveConfig(config, suffix) {
+  if (!config || typeof config !== "object" || Array.isArray(config) ||
+    typeof config.enabled !== "boolean" || typeof config.username !== "string") {
+    throw new Error("La configuración de actividad de MultiPanel no es válida.");
+  }
+  const username = config.username.trim();
+  if (username.length > 128 || /[\u0000-\u001f\u007f]/.test(username)) {
+    throw new Error("El usuario de prueba de MultiPanel no es válido.");
+  }
+  if (config.enabled && (!username ||
+    !new RegExp(`^[^/]+${suffix}+$`, "i").test(username))) {
+    throw new Error(`Ingresá un usuario de prueba válido que termine con "${suffix}".`);
+  }
+  return { enabled: config.enabled, username };
 }
 
 function getSavedCajaEnvironment(settings) {
@@ -1405,7 +1426,23 @@ function updateHint() {
   tokenInput.required = roleInput.value !== "standalone";
 }
 
-roleInput.addEventListener("change", updateHint);
+function updateMultipanelKeepaliveAvailability() {
+  const secondary = roleInput.value === "secondary";
+  multipanelKeepaliveEnabledInput.disabled = secondary;
+  multipanelKeepaliveUsernameInput.disabled =
+    secondary || !multipanelKeepaliveEnabledInput.checked;
+  multipanelKeepaliveUsernameInput.required =
+    !secondary && multipanelKeepaliveEnabledInput.checked;
+  multipanelKeepaliveRoleHint.textContent = secondary
+    ? "Esta acción no se ejecutará en perfiles secundarios."
+    : "Solo se ejecuta en perfiles principales e independientes.";
+}
+
+roleInput.addEventListener("change", () => {
+  updateHint();
+  updateMultipanelKeepaliveAvailability();
+});
+multipanelKeepaliveEnabledInput.addEventListener("change", updateMultipanelKeepaliveAvailability);
 document.querySelector("#settings").addEventListener("submit", async (event) => {
   event.preventDefault();
   const role = roleInput.value;
@@ -1442,6 +1479,18 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
     ganamosSuffix === multiPanelSuffix) {
     status.textContent = "Ingresá una sola letra para cada plataforma y asegurate de que sean distintas.";
     return;
+  }
+  let multipanelKeepaliveConfig = null;
+  if (role !== "secondary") {
+    try {
+      multipanelKeepaliveConfig = normalizeMultipanelKeepaliveConfig({
+        enabled: multipanelKeepaliveEnabledInput.checked,
+        username: multipanelKeepaliveUsernameInput.value
+      }, multiPanelSuffix);
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
   }
   let ganamosLegacySuffixes;
   let multiPanelLegacySuffixes;
@@ -1482,7 +1531,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
       : [])
       .filter((destination) => typeof destination?.url === "string")
       .map((destination) => getRemotePermissionPattern(destination.url));
-    await stateStorage.set({
+    const stateChanges = {
       bridgeRole: role,
       bridgeToken: role === "standalone" ? "" : token,
       ganamosUserId,
@@ -1494,7 +1543,11 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
       defaultWithdrawalLimit,
       [AGENT_BALANCE_THRESHOLDS_KEY]: agentBalanceThresholds,
       remoteCreateDestinations: remoteDestinations
-    });
+    };
+    if (role !== "secondary") {
+      stateChanges[MULTIPANEL_KEEPALIVE_CONFIG_KEY] = multipanelKeepaliveConfig;
+    }
+    await stateStorage.set(stateChanges);
     const removedOrigins = previousOrigins.filter((origin) => !origins.includes(origin));
     if (removedOrigins.length) await chrome.permissions.remove({ origins: removedOrigins });
     status.textContent = "Configuración guardada. Recargá WhatsApp Web para aplicar los cambios.";
@@ -1533,6 +1586,7 @@ stateStorage.get([
   "userCreationPassword",
   "defaultWithdrawalLimit",
   AGENT_BALANCE_THRESHOLDS_KEY,
+  MULTIPANEL_KEEPALIVE_CONFIG_KEY,
   "remoteCreateDestinations"
 ])
   .then(({
@@ -1546,6 +1600,7 @@ stateStorage.get([
     userCreationPassword,
     defaultWithdrawalLimit,
     agentBalanceThresholds,
+    multipanelSessionKeepaliveConfig,
     remoteCreateDestinations
   }) => {
     roleInput.value = ["primary", "secondary"].includes(bridgeRole) ? bridgeRole : "standalone";
@@ -1566,6 +1621,20 @@ stateStorage.get([
     defaultWithdrawalLimitInput.value = Number.isFinite(defaultWithdrawalLimit) && defaultWithdrawalLimit >= 0
       ? String(defaultWithdrawalLimit)
       : "150000";
+    try {
+      const keepaliveConfig = multipanelSessionKeepaliveConfig == null
+        ? { enabled: false, username: "" }
+        : normalizeMultipanelKeepaliveConfig(
+          multipanelSessionKeepaliveConfig,
+          multiPanelSuffixInput.value.toLowerCase()
+        );
+      multipanelKeepaliveEnabledInput.checked = keepaliveConfig.enabled;
+      multipanelKeepaliveUsernameInput.value = keepaliveConfig.username;
+    } catch (error) {
+      multipanelKeepaliveEnabledInput.checked = false;
+      multipanelKeepaliveUsernameInput.value = "";
+      status.textContent = `No se pudo cargar la actividad de MultiPanel: ${error.message}`;
+    }
     let validAgentBalanceThresholds;
     try {
       validAgentBalanceThresholds = agentBalanceThresholds == null
@@ -1582,6 +1651,7 @@ stateStorage.get([
     }
     populateRemoteDestinations(Array.isArray(remoteCreateDestinations) ? remoteCreateDestinations : []);
     updateHint();
+    updateMultipanelKeepaliveAvailability();
   })
   .catch((error) => {
     status.textContent = `No se pudo cargar la configuración: ${error.message}`;
