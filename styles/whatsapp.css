@@ -4501,8 +4501,8 @@ input::placeholder {
 }
 
 .agent-balance-remote-card[data-enabled="false"] {
-  border-color: #6f5a3c;
-  background: #28231d;
+  border-color: #4f5756;
+  background: #242727;
 }
 
 .agent-balance-remote-header {
@@ -4565,8 +4565,8 @@ input::placeholder {
 }
 
 .agent-balance-remote-action--disabled {
-  color: #ffad78;
-  background: rgb(209 122 69 / 16%);
+  color: #aeb8b6;
+  background: rgb(145 157 155 / 16%);
 }
 
 .agent-balance-remote-action-icon {
@@ -4610,6 +4610,11 @@ input::placeholder {
   border-left-color: #707777;
   background: #242626;
   opacity: 0.78;
+}
+
+.agent-balance-remote-platform.is-disabled
+  .agent-balance-remote-platform-label {
+  color: #aeb8b6;
 }
 
 .agent-balance-remote-platform[data-state="loading"] {
