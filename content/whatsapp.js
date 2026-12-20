@@ -11195,11 +11195,7 @@
       const candidates = (host.passwordResetCandidates || []).filter((candidate) =>
         candidate.destinationId == null ||
         isAgentBalanceSourceEnabled(candidate.destinationId, candidate.platform));
-      if (!candidates.length) {
-        passwordResetButton.hidden = true;
-        return;
-      }
-      openPasswordResetDialog(host, candidates);
+      openPasswordResetDialog(host, candidates.length ? candidates : null);
     });
     withdrawalGroup.append(withdrawalButton, untrackedWithdrawalButton);
     actions.append(withdrawalGroup);
