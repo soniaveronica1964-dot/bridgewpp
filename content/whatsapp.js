@@ -2387,9 +2387,9 @@
     }).format(amount);
   }
 
-  function formatBalance(amount) {
+  function formatBalance(amount, maximumFractionDigits = 2) {
     return new Intl.NumberFormat("es-AR", {
-      maximumFractionDigits: 2
+      maximumFractionDigits
     }).format(amount);
   }
 
@@ -2692,8 +2692,8 @@
     return normalizeNumericInput(input.value).value;
   }
 
-  function hasValidInputPrecision(input) {
-    return (normalizeNumericInput(input.value).fraction?.length ?? 0) <= 2;
+  function hasValidInputPrecision(input, maximumFractionDigits = 2) {
+    return (normalizeNumericInput(input.value).fraction?.length ?? 0) <= maximumFractionDigits;
   }
 
   function getNextAgentBalanceView(view) {
@@ -12805,7 +12805,7 @@
             !Number.isFinite(bonusAmount) || bonusAmount < 0) {
             throw new Error("El último depósito no tiene una carga y un bono válidos guardados.");
           }
-          const bonusPercent = Math.round(bonusAmount / baseAmount * 10_000) / 100;
+          const bonusPercent = Math.round(bonusAmount / baseAmount * 1_000_000) / 10_000;
           if (bonusPercent > 100) {
             throw new Error("El porcentaje del último bono supera el máximo permitido.");
           }
@@ -12836,7 +12836,7 @@
           loadingLastDeposit = true;
           try {
             loadAmountInput.value = formatBalance(baseAmount);
-            recoveryPercentInput.value = formatBalance(bonusPercent);
+            recoveryPercentInput.value = formatBalance(bonusPercent, 4);
             loadAmountInput.dispatchEvent(new Event("input", { bubbles: true }));
             recoveryPercentInput.dispatchEvent(new Event("input", { bubbles: true }));
           } finally {
@@ -12960,13 +12960,17 @@
         .filter((input) => input?.value);
       const hasInvalidOptionalValue = numericFields.some((input) => {
         const value = numericInputValue(input);
-        return value === null || value < 0 || !hasValidInputPrecision(input);
+        const maximumFractionDigits = input === bonusPercentInput || input === recoveryPercentInput
+          ? 4
+          : 2;
+        return value === null || value < 0 ||
+          !hasValidInputPrecision(input, maximumFractionDigits);
       });
       const hasInvalidAmount = !bonusOnlyDeposit &&
         (numericAmount === null || numericAmount <= 0 || !hasValidInputPrecision(amountInput));
       if (hasInvalidAmount || hasInvalidOptionalValue) {
         const message = hasInvalidOptionalValue || numericAmount > 0
-          ? "Los montos y porcentajes deben ser válidos, no negativos y tener hasta dos decimales."
+          ? "Los montos deben tener hasta dos decimales y los porcentajes de bono hasta cuatro."
           : "Ingresá un monto mayor a cero.";
         showToast(host, getPlatformUsername(selectedPlatform), message, "error");
         amountInput.focus();
