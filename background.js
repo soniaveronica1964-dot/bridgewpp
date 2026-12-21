@@ -23,6 +23,7 @@ const HIDDEN_ADVERTISING_PROFILES_KEY = "hiddenAdvertisingProfiles";
 const STATUS_EXCLUDED_PROFILE_IDS_KEY = "statusExcludedProfileIds";
 const MULTIPANEL_KEEPALIVE_CONFIG_KEY = "multipanelSessionKeepaliveConfig";
 const MULTIPANEL_KEEPALIVE_STATE_KEY = "multipanelSessionKeepaliveState";
+const MULTIPANEL_KEEPALIVE_LAST_MOVEMENT_KEY = "multipanelSessionKeepaliveLastMovementAt";
 const MULTIPANEL_KEEPALIVE_ALARM = "multipanel-session-keepalive";
 const MULTIPANEL_KEEPALIVE_WITHDRAWAL_ALARM = "multipanel-session-keepalive-withdrawal";
 const MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES = 30;
@@ -585,6 +586,47 @@ async function readMultipanelKeepaliveConfig() {
   return { enabled: config.enabled, username };
 }
 
+async function readMultipanelKeepaliveLastMovementAt() {
+  const stored = await getExtensionState(MULTIPANEL_KEEPALIVE_LAST_MOVEMENT_KEY);
+  const value = stored[MULTIPANEL_KEEPALIVE_LAST_MOVEMENT_KEY];
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+async function writeMultipanelKeepaliveLastMovementAt(value) {
+  await setExtensionState({ [MULTIPANEL_KEEPALIVE_LAST_MOVEMENT_KEY]: value });
+}
+
+async function recordMultipanelMovementAt(value = Date.now()) {
+  try {
+    await writeMultipanelKeepaliveLastMovementAt(value);
+  } catch (error) {
+    console.error(
+      "[Ganamos balance extension] No se pudo registrar el último movimiento MultiPanel.",
+      error
+    );
+  }
+}
+
+function scheduleMultipanelKeepaliveMainAlarm(delayMinutes) {
+  const normalizedDelay = Number.isFinite(delayMinutes)
+    ? Math.max(0.01, delayMinutes)
+    : 30;
+  chrome.alarms.create(MULTIPANEL_KEEPALIVE_ALARM, {
+    delayInMinutes: normalizedDelay
+  });
+}
+
+function scheduleMultipanelKeepaliveMainAlarmFromMovement(lastMovementAt, now = Date.now()) {
+  if (!Number.isSafeInteger(lastMovementAt) || lastMovementAt < 0) {
+    scheduleMultipanelKeepaliveMainAlarm(MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES);
+    return;
+  }
+  const elapsedMinutes = Math.max(0, now - lastMovementAt) / 60_000;
+  scheduleMultipanelKeepaliveMainAlarm(
+    MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES - elapsedMinutes
+  );
+}
+
 async function getMultipanelKeepaliveContext() {
   const { role } = await getBridgeSettings();
   if (!["primary", "standalone"].includes(role)) return null;
@@ -610,10 +652,8 @@ async function ensureMultipanelKeepaliveAlarm() {
     await clearMultipanelKeepaliveAlarms();
     return;
   }
-  chrome.alarms.create(MULTIPANEL_KEEPALIVE_ALARM, {
-    delayInMinutes: MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES,
-    periodInMinutes: MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES
-  });
+  const lastMovementAt = await readMultipanelKeepaliveLastMovementAt();
+  scheduleMultipanelKeepaliveMainAlarmFromMovement(lastMovementAt);
 }
 
 async function readMultipanelKeepaliveState() {
@@ -688,6 +728,10 @@ async function runMultipanelKeepaliveDeposit() {
       idempotence: state.depositIdempotence
     });
     const now = Date.now();
+    await writeMultipanelKeepaliveLastMovementAt(now).catch((error) => console.error(
+      "[Ganamos balance extension] No se pudo registrar el depósito de actividad MultiPanel.",
+      error
+    ));
     state = {
       ...state,
       phase: "withdrawal",
@@ -713,6 +757,7 @@ async function runMultipanelKeepaliveDeposit() {
         error: message
       }
     });
+    scheduleMultipanelKeepaliveMainAlarm(MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES);
   }
 }
 
@@ -738,16 +783,22 @@ async function runMultipanelKeepaliveWithdrawal() {
       monto: "1",
       idempotence: state.withdrawalIdempotence
     });
+    const now = Date.now();
+    await writeMultipanelKeepaliveLastMovementAt(now).catch((error) => console.error(
+      "[Ganamos balance extension] No se pudo registrar el retiro de actividad MultiPanel.",
+      error
+    ));
     await writeMultipanelKeepaliveState({
       ...state,
       phase: "completed",
-      lastRunAt: Date.now(),
+      lastRunAt: now,
       lastResult: {
         depositOk: true,
         withdrawalOk: true,
         error: ""
       }
     });
+    scheduleMultipanelKeepaliveMainAlarm(MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES);
   } catch (error) {
     const message = error.message || "No se pudo realizar el retiro de actividad.";
     console.warn("[Ganamos balance extension] Falló el retiro de actividad MultiPanel.", error);
@@ -760,6 +811,7 @@ async function runMultipanelKeepaliveWithdrawal() {
         error: message
       }
     });
+    scheduleMultipanelKeepaliveMainAlarm(MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES);
   }
 }
 
@@ -770,6 +822,12 @@ async function runMultipanelKeepaliveMain() {
     return;
   }
   const state = await readMultipanelKeepaliveState();
+  const lastMovementAt = await readMultipanelKeepaliveLastMovementAt();
+  if (lastMovementAt != null &&
+    Date.now() - lastMovementAt < MULTIPANEL_KEEPALIVE_INTERVAL_MINUTES * 60_000) {
+    scheduleMultipanelKeepaliveMainAlarmFromMovement(lastMovementAt);
+    return;
+  }
   if (!state || state.phase === "completed") {
     await runMultipanelKeepaliveDeposit();
     return;
@@ -2884,7 +2942,16 @@ async function executeApiMessage(message) {
       : createGanamosUser(message.data);
   }
   if (message.type === "PASSWORD_RESET_REQUEST") return resetUserPassword(message.data);
-  if (message.type === "EXCHANGE_REQUEST") return runExchangeRequest(message.data);
+  if (message.type === "EXCHANGE_REQUEST") {
+    const result = await runExchangeRequest(message.data);
+    if (result?.ok === true &&
+      ["ganamos", "multipanel"].includes(message.data.fromPlatform) &&
+      ["ganamos", "multipanel"].includes(message.data.toPlatform) &&
+      (message.data.fromPlatform === "multipanel" || message.data.toPlatform === "multipanel")) {
+      await recordMultipanelMovementAt();
+    }
+    return result;
+  }
   if (message.type === "BALANCE_REQUEST") {
     const platform = message.data?.platform || "ganamos";
     const cacheKey = withdrawalUserCacheKey(platform, message.data?.nombre || "");
@@ -2898,7 +2965,11 @@ async function executeApiMessage(message) {
           return user;
         });
   }
-  return runTransactionRequest(message.data);
+  const result = await runTransactionRequest(message.data);
+  if (result?.ok === true && message.data.platform === "multipanel") {
+    await recordMultipanelMovementAt();
+  }
+  return result;
 }
 
 async function runInConfiguredProfile(message) {
