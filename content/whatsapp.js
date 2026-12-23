@@ -13115,6 +13115,7 @@
             ? {
               syncId: cajaSyncId,
               value: cajaBonusValue,
+              loadValue: operation === "deposit" ? amountValue : null,
               type: operation === "withdrawal"
                 ? "recovered"
                 : advertisingDeposit

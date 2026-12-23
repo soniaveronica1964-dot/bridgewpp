@@ -16,6 +16,7 @@
   ];
   const sleep = (delay) => new Promise((resolve) => window.setTimeout(resolve, delay));
   let statusPageVisibilityScheduled = false;
+  let statusTimestampSyncRequested = false;
   let statusUpdateInProgress = false;
   let activeStatusOperationController = null;
   let activeStatusOperationId = null;
@@ -422,13 +423,17 @@
     return 0;
   }
 
-  function scheduleStatusPageVisibilityUpdate() {
+  function scheduleStatusPageVisibilityUpdate(syncLatestStatusTimestamp = false) {
+    if (syncLatestStatusTimestamp) statusTimestampSyncRequested = true;
     if (statusPageVisibilityScheduled) return;
     statusPageVisibilityScheduled = true;
     window.requestAnimationFrame(() => {
       statusPageVisibilityScheduled = false;
+      const shouldSyncLatestStatusTimestamp = statusTimestampSyncRequested;
+      statusTimestampSyncRequested = false;
       const statusListVisible = Boolean(findVisibleStatusHeader());
-      if (statusListVisible && !statusListWasVisible) {
+      if (statusListVisible &&
+        (!statusListWasVisible || shouldSyncLatestStatusTimestamp)) {
         statusListWasVisible = true;
         void synchronizeLatestStatusTimestamp();
       } else if (!statusListVisible) {
@@ -2343,7 +2348,7 @@
         node !== statusTimer && !(node instanceof Element &&
           (node.matches(timerSelector) || node.closest(timerSelector))));
     });
-    if (relevantMutation) scheduleStatusPageVisibilityUpdate();
+    if (relevantMutation) scheduleStatusPageVisibilityUpdate(true);
   });
   statusTimerObserver.observe(document.documentElement, {
     childList: true,

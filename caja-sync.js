@@ -263,7 +263,7 @@
     }
   }
 
-  async function writeBonus(target, shift, { syncId, value, type, platformOrigin }) {
+  async function writeBonus(target, shift, { syncId, value, type, platformOrigin, loadValue }) {
     if (typeof syncId !== "string" || !/^[0-9a-f-]{36}$/i.test(syncId)) {
       throw new Error("La referencia de sincronización del bono no es válida.");
     }
@@ -276,6 +276,9 @@
     const amount = Number(value);
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new Error("El importe del bono debe ser mayor a cero.");
+    }
+    if (loadValue != null && (!Number.isFinite(Number(loadValue)) || Number(loadValue) <= 0)) {
+      throw new Error("El importe de la carga del bono no es válido.");
     }
     const activeShift = await getOpenShift(target);
     if (String(activeShift.id) !== String(shift.id)) {
@@ -303,6 +306,7 @@
         body: {
           bono_id: bonusId,
           valor: Math.round(amount * 100) / 100,
+          monto_carga: loadValue == null ? null : Math.round(Number(loadValue) * 100) / 100,
           recuperado: type === "recovered",
           es_publicidad: type === "publicity",
           plataforma_origen: platformOrigin ?? null,

@@ -218,6 +218,7 @@ test("bonus sync inserts one categorized line and recalculates Caja totals", asy
   const event = {
     syncId: "7e3cfafb-9e4a-4886-932f-7c82464e0052",
     value: 3000,
+    loadValue: 10000,
     type: "publicity",
     platformOrigin: 2
   };
@@ -229,6 +230,7 @@ test("bonus sync inserts one categorized line and recalculates Caja totals", asy
   assert.deepEqual({ ...second }, { ok: true, duplicate: true });
   assert.equal(inserts, 1);
   assert.equal(lines[0].valor, 3000);
+  assert.equal(lines[0].monto_carga, 10000);
   assert.equal(lines[0].recuperado, false);
   assert.equal(lines[0].es_publicidad, true);
   assert.equal(lines[0].plataforma_origen, 2);
