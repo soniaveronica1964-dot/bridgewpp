@@ -277,7 +277,7 @@
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new Error("El importe del bono debe ser mayor a cero.");
     }
-    if (loadValue != null && (!Number.isFinite(Number(loadValue)) || Number(loadValue) <= 0)) {
+    if (loadValue != null && !Number.isFinite(Number(loadValue))) {
       throw new Error("El importe de la carga del bono no es válido.");
     }
     const activeShift = await getOpenShift(target);

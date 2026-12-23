@@ -242,3 +242,81 @@ test("bonus sync inserts one categorized line and recalculates Caja totals", asy
     numero_bonos: 1
   });
 });
+
+test("bonus sync stores a withdrawal amount as a negative load value", async () => {
+  let insertedLine = null;
+  const sync = createSync(enabledSettings({ syncBonuses: true }), async (input, init = {}) => {
+    const url = new URL(input);
+    const params = url.searchParams;
+    const method = init.method || "GET";
+    if (url.pathname.endsWith("/turnos")) {
+      return response([{ id: 21, caja_id: 9, abierto: true }]);
+    }
+    if (url.pathname.endsWith("/bonos") && method === "GET") {
+      return response([{ id: 41 }]);
+    }
+    if (url.pathname.endsWith("/lineas_bonos") && method === "GET") {
+      if (params.has("notas")) return response([]);
+      return response([]);
+    }
+    if (url.pathname.endsWith("/lineas_bonos") && method === "POST") {
+      insertedLine = JSON.parse(init.body);
+      return response(null, 201);
+    }
+    if (url.pathname.endsWith("/bonos") && method === "PATCH") {
+      return response([{ id: 41 }]);
+    }
+    throw new Error(`Unexpected request: ${method} ${url.pathname}`);
+  });
+
+  const result = await sync.syncBonus({
+    syncId: "8db53160-4311-4c9d-b2ad-3e5c7641de9b",
+    value: 1500,
+    loadValue: -5000,
+    type: "recovered",
+    platformOrigin: 1
+  });
+
+  assert.deepEqual({ ...result }, { ok: true, duplicate: false });
+  assert.equal(insertedLine.monto_carga, -5000);
+  assert.equal(insertedLine.recuperado, true);
+});
+
+test("bonus sync stores zero for a bonus regularization", async () => {
+  let insertedLine = null;
+  const sync = createSync(enabledSettings({ syncBonuses: true }), async (input, init = {}) => {
+    const url = new URL(input);
+    const params = url.searchParams;
+    const method = init.method || "GET";
+    if (url.pathname.endsWith("/turnos")) {
+      return response([{ id: 21, caja_id: 9, abierto: true }]);
+    }
+    if (url.pathname.endsWith("/bonos") && method === "GET") {
+      return response([{ id: 41 }]);
+    }
+    if (url.pathname.endsWith("/lineas_bonos") && method === "GET") {
+      if (params.has("notas")) return response([]);
+      return response([]);
+    }
+    if (url.pathname.endsWith("/lineas_bonos") && method === "POST") {
+      insertedLine = JSON.parse(init.body);
+      return response(null, 201);
+    }
+    if (url.pathname.endsWith("/bonos") && method === "PATCH") {
+      return response([{ id: 41 }]);
+    }
+    throw new Error(`Unexpected request: ${method} ${url.pathname}`);
+  });
+
+  const result = await sync.syncBonus({
+    syncId: "571745f4-015a-4636-97af-b33ddf8b09c2",
+    value: 600,
+    loadValue: 0,
+    type: "granted",
+    platformOrigin: 1
+  });
+
+  assert.deepEqual({ ...result }, { ok: true, duplicate: false });
+  assert.equal(insertedLine.monto_carga, 0);
+  assert.equal(insertedLine.valor, 600);
+});
