@@ -3113,12 +3113,12 @@ function createDataApiServer({ pool, config }) {
           const beforeTimestampParameter = parameters.length;
           parameters.push(beforeKey);
           filters.push(
-            `(timestamp_ms < $${beforeTimestampParameter} OR ` +
-            `(timestamp_ms = $${beforeTimestampParameter} AND legacy_storage_key < $${parameters.length}))`
+            `(movements.timestamp_ms < $${beforeTimestampParameter} OR ` +
+            `(movements.timestamp_ms = $${beforeTimestampParameter} AND movements.legacy_storage_key < $${parameters.length}))`
           );
         } else if (beforeNull !== null) {
           parameters.push(beforeKey);
-          filters.push(`(timestamp_ms IS NULL AND legacy_storage_key < $${parameters.length})`);
+          filters.push(`(movements.timestamp_ms IS NULL AND movements.legacy_storage_key < $${parameters.length})`);
         }
         let limitClause = "";
         if (limit !== null) {
