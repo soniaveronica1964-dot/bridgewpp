@@ -5,6 +5,7 @@
   const PENDING_WITHDRAWALS_HOST_ID = "ganamos-pending-withdrawals";
   const TOP_USER_BALANCES_HOST_ID = "ganamos-top-user-balances";
   const GLOBAL_SEARCH_HOST_ID = "bridgewpp-global-search";
+  const GLOBAL_MOVEMENTS_HOST_ID = "bridgewpp-global-movements";
   const ACTIVE_BONUS_HOST_ID = "ganamos-active-bonus";
   const CHAT_FILTER_REPLACEMENT_ID = "bridgewpp-chat-filter-replacement";
   const ARCHIVED_CHAT_BUTTON_CLONE_ID = "bridgewpp-archived-chat-button";
@@ -135,6 +136,7 @@
   let topUserBalancesRefreshButton = null;
   let topUserBalancesWithdrawalFilterButton = null;
   let globalSearchControl = null;
+  let globalMovementsControl = null;
   let globalSearchActive = false;
   let globalSearchBusy = false;
   const pendingWithdrawalCompletions = new Set();
@@ -264,7 +266,10 @@
       );
       scheduleUpdate();
       scheduleContactTagScan();
-      if (bridgeRole === "primary") createGlobalSearchControl();
+      if (bridgeRole === "primary") {
+        createGlobalSearchControl();
+        createGlobalMovementsControl();
+      }
     })
     .catch((error) => console.error("[Ganamos balance extension] No se pudieron cargar los sufijos de plataformas.", error));
 
@@ -3629,16 +3634,32 @@
     updateGlobalSearchPosition();
   }
 
+  function closeGlobalPanelsExcept(activePanel) {
+    if (activePanel !== "search" && globalSearchControl?.panel) {
+      globalSearchControl.panel.hidden = true;
+      globalSearchControl.trigger.setAttribute("aria-expanded", "false");
+    }
+    if (activePanel !== "movements" && globalMovementsControl?.panel) {
+      globalMovementsControl.panel.hidden = true;
+      globalMovementsControl.trigger.setAttribute("aria-expanded", "false");
+    }
+    if (activePanel !== "balances" && topUserBalancesExpanded) {
+      topUserBalancesExpanded = false;
+      renderTopUserBalances();
+    }
+  }
+
   function updateGlobalSearchPosition() {
     const control = globalSearchControl;
     const balanceHost = topUserBalancesPanel?.host;
+    updateGlobalMovementsPosition();
     if (!control || !balanceHost) return;
     control.host.style.display = balanceHost.style.display === "none" || topUserBalancesExpanded
       ? "none"
       : "";
     control.host.style.top = balanceHost.style.top || "12px";
     const balanceRight = Number.parseFloat(balanceHost.style.right) || 12;
-    control.host.style.right = `${balanceRight + 48}px`;
+    control.host.style.right = `${balanceRight + 96}px`;
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
     const hostBounds = control.host.getBoundingClientRect();
     const chatList = document.getElementById("side");
@@ -3655,6 +3676,38 @@
     }
 
     const panelWidth = Math.min(340, Math.max(0, viewportWidth - 24));
+    const panelOffset = Math.max(0, 12 + panelWidth - hostBounds.right);
+    control.panel.style.left = "auto";
+    control.panel.style.right = `${-panelOffset}px`;
+    control.panel.style.width = "";
+  }
+
+  function updateGlobalMovementsPosition() {
+    const control = globalMovementsControl;
+    const balanceHost = topUserBalancesPanel?.host;
+    if (!control) return;
+    control.host.style.display = balanceHost?.style.display === "none" || topUserBalancesExpanded
+      ? "none"
+      : "";
+    control.host.style.top = balanceHost?.style.top || "12px";
+    const balanceRight = Number.parseFloat(balanceHost?.style.right || "12") || 12;
+    control.host.style.right = `${balanceRight + 48}px`;
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const hostBounds = control.host.getBoundingClientRect();
+    const chatList = document.getElementById("side");
+    const chatListBounds = chatList?.getBoundingClientRect();
+    const panelLeft = chatListBounds && isVisible(chatList)
+      ? Math.ceil(chatListBounds.right + 12)
+      : 0;
+    const availableWidth = viewportWidth - panelLeft - 12;
+    if (panelLeft > 0 && availableWidth >= 220) {
+      control.panel.style.left = `${panelLeft - hostBounds.left}px`;
+      control.panel.style.right = "auto";
+      control.panel.style.width = `${Math.min(440, availableWidth)}px`;
+      return;
+    }
+
+    const panelWidth = Math.min(440, Math.max(0, viewportWidth - 24));
     const panelOffset = Math.max(0, 12 + panelWidth - hostBounds.right);
     control.panel.style.left = "auto";
     control.panel.style.right = `${-panelOffset}px`;
@@ -3925,6 +3978,8 @@
     form.append(label, actions, status);
     panel.append(title, description, form);
     trigger.addEventListener("click", () => {
+      const shouldOpen = panel.hidden;
+      if (shouldOpen) closeGlobalPanelsExcept("search");
       panel.hidden = !panel.hidden;
       trigger.setAttribute("aria-expanded", String(!panel.hidden));
       if (!panel.hidden) {
@@ -3961,6 +4016,227 @@
     };
     updateGlobalSearchPosition();
     renderGlobalSearchControl();
+  }
+
+  function createGlobalMovementsControl() {
+    if (globalMovementsControl || document.getElementById(GLOBAL_MOVEMENTS_HOST_ID)) return;
+    const host = document.createElement("div");
+    host.id = GLOBAL_MOVEMENTS_HOST_ID;
+    host.style.position = "fixed";
+    host.style.top = "12px";
+    host.style.right = "60px";
+    host.style.left = "auto";
+    host.style.width = "44px";
+    host.style.height = "44px";
+    host.style.overflow = "visible";
+    const shadow = host.attachShadow({ mode: "open" });
+    for (const eventName of ["click", "mousedown", "pointerdown"]) {
+      shadow.addEventListener(eventName, (event) => event.stopPropagation());
+    }
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = chrome.runtime.getURL("styles/whatsapp.css");
+    stylesheet.addEventListener("error", () => console.error(
+      "[Ganamos balance extension] No se pudo cargar styles/whatsapp.css para los movimientos globales."
+    ), { once: true });
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "global-movements-trigger";
+    trigger.title = "Ver todos los movimientos";
+    trigger.setAttribute("aria-label", trigger.title);
+    trigger.setAttribute("aria-expanded", "false");
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const iconPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    iconPath.setAttribute("d", "M3 12a9 9 0 1 0 2.64-6.36L3 8m0-5v5h5m4-1v5l3 2");
+    icon.append(iconPath);
+    trigger.append(icon);
+
+    const panel = document.createElement("section");
+    panel.className = "global-movements-panel";
+    panel.hidden = true;
+    panel.setAttribute("aria-label", "Todos los movimientos");
+    const header = document.createElement("header");
+    header.className = "global-movements-header";
+    const title = document.createElement("h2");
+    title.textContent = "Últimos movimientos";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "global-movements-close";
+    close.textContent = "×";
+    close.title = "Minimizar movimientos";
+    close.setAttribute("aria-label", close.title);
+    const list = document.createElement("div");
+    list.className = "global-movements-list";
+    list.setAttribute("aria-label", "Movimientos más recientes");
+    const status = document.createElement("p");
+    status.className = "global-movements-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "global-movements-retry";
+    retry.textContent = "Reintentar";
+    retry.hidden = true;
+
+    const pageSize = 20;
+    let cursor = null;
+    let hasMore = true;
+    let loading = false;
+    let loadedOnce = false;
+    const formatDate = new Intl.DateTimeFormat("es-AR", {
+      dateStyle: "short",
+      timeStyle: "short"
+    });
+    const platformName = platform => platform === "ganamos"
+      ? "Ganamos"
+      : platform === "multipanel" ? "MultiPanel" : "Plataforma";
+    const movementUsername = movement => {
+      if (movement.username || movement.transferToUsername) {
+        return movement.username || movement.transferToUsername;
+      }
+      if (typeof movement.contactKey !== "string") return "Usuario sin identificar";
+      try {
+        const contact = JSON.parse(movement.contactKey);
+        const platform = movement.platform || movement.fromPlatform;
+        return contact.usernames?.[platform] ||
+          contact.legacyUsernames?.[platform]?.username ||
+          Object.values(contact.usernames || {}).find(value => typeof value === "string") ||
+          "Usuario sin identificar";
+      } catch {
+        return "Usuario sin identificar";
+      }
+    };
+    const createMovementItem = movement => {
+      const item = document.createElement("article");
+      item.className = "global-movement-item";
+      item.dataset.platform = movement.fromPlatform || movement.platform || "unknown";
+      item.dataset.operation = movement.operation || "unknown";
+      if (movement.status) item.dataset.status = movement.status;
+
+      const heading = document.createElement("div");
+      heading.className = "global-movement-heading";
+      const username = document.createElement("strong");
+      username.className = "global-movement-username";
+      username.textContent = movementUsername(movement);
+      const timestamp = document.createElement("time");
+      const timestampValue = Number(movement.timestamp);
+      const date = new Date(timestampValue);
+      if (Number.isFinite(date.getTime())) {
+        timestamp.dateTime = date.toISOString();
+        timestamp.textContent = formatDate.format(date);
+      } else {
+        timestamp.textContent = "Fecha sin dato";
+      }
+      heading.append(username, timestamp);
+
+      const details = document.createElement("div");
+      details.className = "global-movement-details";
+      const label = document.createElement("span");
+      label.className = "global-movement-label";
+      const amount = document.createElement("strong");
+      amount.className = "global-movement-amount";
+      amount.dataset.operation = movement.operation || "unknown";
+      const value = movement.operation === "deposit" &&
+        movement.status !== "pending-verification" &&
+        Number.isFinite(movement.transactionAmount)
+        ? movement.transactionAmount
+        : Number(movement.amount);
+      const formattedAmount = `$${formatCurrency(Number.isFinite(value) ? value : 0)}`;
+      if (movement.operation === "exchange") {
+        const exchangeLabel = movement.transferType === "last-deposit"
+          ? "Traslado de última carga"
+          : "Intercambio";
+        label.textContent = `${exchangeLabel} · ${platformName(movement.fromPlatform)} → ${platformName(movement.toPlatform)}`;
+        amount.textContent = formattedAmount;
+      } else {
+        label.textContent = `${movement.operation === "withdrawal" ? "Retiro" : "Depósito"} · ${platformName(movement.platform)}${movement.status === "cancelled" && movement.cancelledToPlatform ? ` · Trasladada a ${platformName(movement.cancelledToPlatform)}` : ""}`;
+        amount.textContent = movement.status === "cancelled"
+          ? `Cancelado ${formattedAmount}`
+          : movement.status === "pending-verification"
+            ? `Pendiente ${formattedAmount}`
+            : `${movement.operation === "withdrawal" ? "−" : "+"}${formattedAmount}`;
+      }
+      details.append(label, amount);
+      if (movement.operation === "deposit" || movement.operation === "withdrawal") {
+        const bonus = document.createElement("span");
+        bonus.className = "global-movement-bonus";
+        bonus.textContent = Number.isFinite(movement.bonusAmount) &&
+          (movement.operation === "deposit" || movement.withdrawalBonusRecorded === true)
+          ? `Bono $${formatCurrency(movement.bonusAmount)}`
+          : "Bono: Dato no guardado";
+        details.append(bonus);
+      }
+      item.append(heading, details);
+      return item;
+    };
+
+    const loadNextPage = async () => {
+      if (loading || !hasMore) return;
+      loading = true;
+      retry.hidden = true;
+      status.textContent = "Cargando movimientos…";
+      try {
+        const filters = { limit: pageSize };
+        if (cursor) {
+          if (cursor.timestamp === null) filters.beforeNull = true;
+          else filters.before = cursor.timestamp;
+          filters.beforeKey = cursor.recordKey;
+        }
+        const page = await stateStorage.getMovements(filters);
+        for (const movement of page) list.append(createMovementItem(movement));
+        const lastMovement = page[page.length - 1];
+        if (lastMovement && (lastMovement.timestamp == null ||
+          Number.isSafeInteger(Number(lastMovement.timestamp))) &&
+          typeof lastMovement.recordKey === "string") {
+          cursor = {
+            timestamp: lastMovement.timestamp == null ? null : Number(lastMovement.timestamp),
+            recordKey: lastMovement.recordKey
+          };
+        }
+        hasMore = page.length === pageSize && Boolean(cursor);
+        loadedOnce = true;
+        status.textContent = list.childElementCount
+          ? hasMore ? "Desplazate hacia abajo para cargar más." : "No hay más movimientos."
+          : "No hay movimientos registrados.";
+      } catch (error) {
+        console.error("[Ganamos balance extension] No se pudieron cargar los movimientos globales.", error);
+        status.textContent = cursor &&
+          error.message === "Los filtros de movimientos no son válidos."
+          ? "La API activa no admite la paginación nueva. Actualizala en la PC que la aloja y recargá WhatsApp."
+          : `No se pudieron cargar los movimientos: ${error.message || "error desconocido."}`;
+        retry.hidden = false;
+      } finally {
+        loading = false;
+      }
+    };
+
+    const closePanel = () => {
+      panel.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+    };
+    close.addEventListener("click", closePanel);
+    retry.addEventListener("click", () => void loadNextPage());
+    list.addEventListener("scroll", () => {
+      if (panel.hidden || list.scrollHeight - list.scrollTop - list.clientHeight > 120) return;
+      void loadNextPage();
+    });
+    trigger.addEventListener("click", () => {
+      const shouldOpen = panel.hidden;
+      if (shouldOpen) closeGlobalPanelsExcept("movements");
+      panel.hidden = !panel.hidden;
+      trigger.setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden && !loadedOnce) void loadNextPage();
+      if (!panel.hidden) updateGlobalMovementsPosition();
+    });
+    header.append(title, close);
+    panel.append(header, list, status, retry);
+    shadow.append(stylesheet, trigger, panel);
+    document.documentElement.append(host);
+    globalMovementsControl = { host, panel, trigger };
+    updateGlobalMovementsPosition();
   }
 
   function scheduleTopUserBalancesAutoRefresh() {
@@ -4130,8 +4406,11 @@
     topUserBalancesToggle.type = "button";
     topUserBalancesToggle.className = "top-user-balances-toggle";
     topUserBalancesToggle.addEventListener("click", () => {
-      topUserBalancesExpanded = !topUserBalancesExpanded;
+      const shouldExpand = !topUserBalancesExpanded;
+      if (shouldExpand) closeGlobalPanelsExcept("balances");
+      topUserBalancesExpanded = shouldExpand;
       renderTopUserBalances();
+      updateGlobalSearchPosition();
     });
     actions.append(
       topUserBalancesWithdrawalFilterButton,

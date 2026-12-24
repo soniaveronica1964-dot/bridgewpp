@@ -502,6 +502,27 @@ test("HTTPS migration imports preserve private and shared data atomically", {
     assert.equal(movementHistory.body.movements.length, 1);
     assert.equal(movementHistory.body.movements[0].username, "user-a");
     assert.match(movementHistory.body.movements[0].recordKey, /^agentMovement:/);
+    const globalMovementHistory = await request(
+      port,
+      "GET",
+      "/v1/movements?limit=20",
+      undefined,
+      main.credential,
+      extensionId
+    );
+    assert.equal(globalMovementHistory.status, 200, JSON.stringify(globalMovementHistory.body));
+    assert.equal(globalMovementHistory.body.movements.length, 1);
+    assert.equal(globalMovementHistory.body.movements[0].username, "user-a");
+    const nextGlobalMovementPage = await request(
+      port,
+      "GET",
+      `/v1/movements?before=1760000000000&beforeKey=${encodeURIComponent(globalMovementHistory.body.movements[0].recordKey)}&limit=20`,
+      undefined,
+      main.credential,
+      extensionId
+    );
+    assert.equal(nextGlobalMovementPage.status, 200, JSON.stringify(nextGlobalMovementPage.body));
+    assert.deepEqual(nextGlobalMovementPage.body.movements, []);
     const profileMovementHistory = await request(
       port,
       "GET",
@@ -513,6 +534,39 @@ test("HTTPS migration imports preserve private and shared data atomically", {
     assert.equal(profileMovementHistory.status, 200, JSON.stringify(profileMovementHistory.body));
     assert.equal(profileMovementHistory.body.movements.length, 1);
     assert.equal(profileMovementHistory.body.movements[0].username, "user-a");
+    await pool.query(`
+      UPDATE agent_movements
+      SET timestamp_ms = NULL, legacy_record_json = legacy_record_json - 'timestamp'
+      WHERE legacy_storage_key = 'agentMovement:1760000000000:uuid-1'
+    `);
+    const timestamplessGlobalMovement = await request(
+      port,
+      "GET",
+      "/v1/movements?limit=1",
+      undefined,
+      main.credential,
+      extensionId
+    );
+    assert.equal(timestamplessGlobalMovement.status, 200, JSON.stringify(timestamplessGlobalMovement.body));
+    assert.equal(timestamplessGlobalMovement.body.movements.length, 1);
+    const timestamplessNextPage = await request(
+      port,
+      "GET",
+      `/v1/movements?beforeNull=true&beforeKey=${encodeURIComponent(timestamplessGlobalMovement.body.movements[0].recordKey)}&limit=1`,
+      undefined,
+      main.credential,
+      extensionId
+    );
+    assert.equal(timestamplessNextPage.status, 200, JSON.stringify(timestamplessNextPage.body));
+    assert.deepEqual(timestamplessNextPage.body.movements, []);
+    await pool.query(`
+      UPDATE agent_movements
+      SET timestamp_ms = 1760000000000,
+          legacy_record_json = jsonb_set(
+            legacy_record_json, '{timestamp}', to_jsonb(1760000000000::bigint), true
+          )
+      WHERE legacy_storage_key = 'agentMovement:1760000000000:uuid-1'
+    `);
     const legacyReorderedContactKey = JSON.stringify({
       usernames: { ganamos: "user-b", multipanel: "user-a", firstPlatform: "multipanel" },
       phone: null

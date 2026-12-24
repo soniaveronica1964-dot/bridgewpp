@@ -2970,7 +2970,7 @@ function createDataApiServer({ pool, config }) {
         const allowedParameters = new Set([
           "accountId", "contactKey", "ganamosUsername", "ganamosUsernameBase", "legacyContactKey",
           "ganamosUsernameSuffix", "multipanelUsername", "multipanelUsernameBase",
-          "multipanelUsernameSuffix", "operation", "since", "limit", "source"
+          "multipanelUsernameSuffix", "operation", "since", "before", "beforeNull", "beforeKey", "limit", "source"
         ]);
         if ([...query.keys()].some((key) => !allowedParameters.has(key)) ||
           [...allowedParameters].some((key) =>
@@ -3024,6 +3024,18 @@ function createDataApiServer({ pool, config }) {
         const since = query.get("since");
         if (since !== null && (!/^\d{1,16}$/.test(since) || !Number.isSafeInteger(Number(since)))) {
           throw new ApiError(400, "invalid_movement_query", "La fecha mínima de movimientos no es válida.");
+        }
+        const before = query.get("before");
+        const beforeNull = query.get("beforeNull");
+        const beforeKey = query.get("beforeKey");
+        if (before !== null &&
+          (!/^\d{1,16}$/.test(before) || !Number.isSafeInteger(Number(before))) ||
+          beforeNull !== null && beforeNull !== "true" ||
+          before !== null && beforeNull !== null ||
+          beforeKey !== null &&
+          (!beforeKey || beforeKey.length > 2048 || /[\u0000-\u001f\u007f]/.test(beforeKey)) ||
+          (before !== null || beforeNull !== null) !== (beforeKey !== null)) {
+          throw new ApiError(400, "invalid_movement_query", "El cursor de movimientos no es válido.");
         }
         const limit = query.get("limit");
         if (limit !== null && (!/^[1-9]\d{0,4}$/.test(limit) || Number(limit) > 10000)) {
@@ -3095,6 +3107,18 @@ function createDataApiServer({ pool, config }) {
         if (since !== null) {
           parameters.push(Number(since));
           filters.push(`timestamp_ms >= $${parameters.length}`);
+        }
+        if (before !== null) {
+          parameters.push(Number(before));
+          const beforeTimestampParameter = parameters.length;
+          parameters.push(beforeKey);
+          filters.push(
+            `(timestamp_ms < $${beforeTimestampParameter} OR ` +
+            `(timestamp_ms = $${beforeTimestampParameter} AND legacy_storage_key < $${parameters.length}))`
+          );
+        } else if (beforeNull !== null) {
+          parameters.push(beforeKey);
+          filters.push(`(timestamp_ms IS NULL AND legacy_storage_key < $${parameters.length})`);
         }
         let limitClause = "";
         if (limit !== null) {

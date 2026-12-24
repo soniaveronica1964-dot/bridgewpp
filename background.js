@@ -3156,7 +3156,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const allowedFilters = new Set([
       "accountIds", "contactKey", "ganamosUsername", "ganamosUsernameBase", "legacyContactKeys",
       "ganamosUsernameSuffixes", "multipanelUsername", "multipanelUsernameBase",
-      "multipanelUsernameSuffixes", "operation", "since", "limit", "ownProfile"
+      "multipanelUsernameSuffixes", "operation", "since", "before", "beforeNull", "beforeKey", "limit", "ownProfile"
     ]);
     if (Object.keys(filters).some((key) => !allowedFilters.has(key)) ||
       (Object.hasOwn(filters, "ownProfile") && typeof filters.ownProfile !== "boolean") ||
@@ -3190,6 +3190,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         !["deposit", "withdrawal", "exchange"].includes(filters.operation)) ||
       (Object.hasOwn(filters, "since") &&
         (!Number.isSafeInteger(filters.since) || filters.since < 0)) ||
+      (Object.hasOwn(filters, "before") &&
+        (!Number.isSafeInteger(filters.before) || filters.before < 0)) ||
+      (Object.hasOwn(filters, "beforeNull") && typeof filters.beforeNull !== "boolean") ||
+      (Object.hasOwn(filters, "beforeKey") &&
+        (typeof filters.beforeKey !== "string" || !filters.beforeKey ||
+          filters.beforeKey.length > 2048 || /[\u0000-\u001f\u007f]/.test(filters.beforeKey))) ||
+      (Object.hasOwn(filters, "before") && filters.beforeNull === true) ||
+      (Object.hasOwn(filters, "beforeKey") !== (
+        Object.hasOwn(filters, "before") || filters.beforeNull === true
+      )) ||
       (Object.hasOwn(filters, "limit") &&
         (!Number.isSafeInteger(filters.limit) || filters.limit < 1 || filters.limit > 10000))) {
       sendResponse({ ok: false, error: "Los filtros de movimientos solicitados no son válidos." });
@@ -3230,6 +3240,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (typeof filters.operation === "string") query.set("operation", filters.operation);
     if (Number.isSafeInteger(filters.since)) query.set("since", String(filters.since));
+    if (Number.isSafeInteger(filters.before)) query.set("before", String(filters.before));
+    if (filters.beforeNull === true) query.set("beforeNull", "true");
+    if (typeof filters.beforeKey === "string") query.set("beforeKey", filters.beforeKey);
     if (Number.isSafeInteger(filters.limit)) query.set("limit", String(filters.limit));
     (async () => {
       let response;

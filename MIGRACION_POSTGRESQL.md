@@ -338,8 +338,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\data-api\install-windo
 Al aplicar una versión nueva del servicio, ejecutar también el actualizador
 desde la carpeta del repositorio, como administrador con la misma cuenta. Este
 aplica las migraciones PostgreSQL, reinicia únicamente el proceso que ejecuta
-el `server.js` configurado y confirma `/health` con el esquema 11 (incluida la
-migración del historial de retiros):
+el `server.js` configurado y confirma `/health` con el esquema 12 (incluidas las
+migraciones del historial de retiros y la búsqueda de movimientos):
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\data-api\update-windows-api.ps1
