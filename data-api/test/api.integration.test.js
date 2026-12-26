@@ -1693,10 +1693,51 @@ test("HTTPS migration imports preserve private and shared data atomically", {
       [accountSettingKeys.userRelatedContacts]: "nawe7500y",
       [concurrentAccountSettingKey]: "nawe7500f"
     });
+    const accumulatedBonusSettingKey =
+      "userSetting:userAccumulatedBonus:ganamos:nawe7500f";
+    const accumulatedBonusState = {
+      amount: 3500,
+      pending: {
+        id: "33333333-3333-4333-8333-333333333333",
+        operation: "deposit",
+        previousAmount: 3500,
+        nextAmount: 5500,
+        startedAt: Date.now()
+      }
+    };
+    const accumulatedBonusWrite = await request(port, "POST", "/v1/state", {
+      changes: { [accumulatedBonusSettingKey]: accumulatedBonusState },
+      removes: [],
+      expectedRevision: secondaryAccountSettings.body.revision
+    }, secondary.credential, extensionId);
+    assert.equal(accumulatedBonusWrite.status, 200, JSON.stringify(accumulatedBonusWrite.body));
+    const mainAccumulatedBonusState = await request(
+      port,
+      "GET",
+      `/v1/state?keys=${encodeURIComponent(JSON.stringify([accumulatedBonusSettingKey]))}`,
+      undefined,
+      main.credential,
+      extensionId
+    );
+    assert.deepEqual(mainAccumulatedBonusState.body.values[accumulatedBonusSettingKey], accumulatedBonusState);
+    const staleAccumulatedBonusWrite = await request(port, "POST", "/v1/state", {
+      changes: { [accumulatedBonusSettingKey]: { amount: 5500, pending: null } },
+      removes: [],
+      expectedRevision: secondaryAccountSettings.body.revision
+    }, main.credential, extensionId);
+    assert.equal(staleAccumulatedBonusWrite.status, 409);
+    assert.equal(staleAccumulatedBonusWrite.body.code, "state_revision_conflict");
+    const invalidAccumulatedBonusWrite = await request(port, "POST", "/v1/state", {
+      changes: { [accumulatedBonusSettingKey]: { amount: -1, pending: null } },
+      removes: [],
+      expectedRevision: mainAccumulatedBonusState.body.revision
+    }, main.credential, extensionId);
+    assert.equal(invalidAccumulatedBonusWrite.status, 400);
+    assert.equal(invalidAccumulatedBonusWrite.body.code, "invalid_state");
     const updatedAccountSetting = await request(port, "POST", "/v1/state", {
       changes: { [accountSettingKeys.userWithdrawalLimit]: 250000 },
       removes: [],
-      expectedRevision: secondaryAccountSettings.body.revision
+      expectedRevision: mainAccumulatedBonusState.body.revision
     }, secondary.credential, extensionId);
     assert.equal(updatedAccountSetting.status, 200, JSON.stringify(updatedAccountSetting.body));
     const mainUpdatedAccountSetting = await request(

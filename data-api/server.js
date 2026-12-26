@@ -377,6 +377,7 @@ const USER_ACCOUNT_SETTINGS = new Set([
   "sportBetsDisabled",
   "userBonusDisabled",
   "userAccumulatesBonuses",
+  "userAccumulatedBonus",
   "userBlocked",
   "userWithdrawalLimit",
   "userRelatedContacts"
@@ -428,6 +429,26 @@ function validateUserAccountSettingValue(key, value) {
   }
   if (parsed.setting === "userWithdrawalLimit") {
     return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  }
+  if (parsed.setting === "userAccumulatedBonus") {
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).sort().join(",") !== "amount,pending" ||
+      typeof value.amount !== "number" || !Number.isFinite(value.amount) ||
+      value.amount < 0) return false;
+    if (value.pending === null) return true;
+    const pending = value.pending;
+    return Boolean(pending && typeof pending === "object" && !Array.isArray(pending) &&
+      Object.keys(pending).sort().join(",") ===
+        "id,nextAmount,operation,previousAmount,startedAt" &&
+      typeof pending.id === "string" && UUID_PATTERN.test(pending.id) &&
+      ["deposit", "withdrawal"].includes(pending.operation) &&
+      typeof pending.previousAmount === "number" &&
+      Number.isFinite(pending.previousAmount) && pending.previousAmount >= 0 &&
+      pending.previousAmount === value.amount &&
+      typeof pending.nextAmount === "number" &&
+      Number.isFinite(pending.nextAmount) && pending.nextAmount >= 0 &&
+      (pending.operation !== "withdrawal" || pending.nextAmount === 0) &&
+      Number.isSafeInteger(pending.startedAt) && pending.startedAt >= 0);
   }
   return parsed.setting === "userRelatedContacts" &&
     typeof value === "string" && value.length <= 1200;
@@ -848,7 +869,9 @@ async function writeExtensionState(pool, config, identity, changes, removes, exp
         keys.length === 1 && keys[0] === "contactFlowCounters" && removes.length === 0;
       const isStaleUserSettingWrite = Number.isSafeInteger(expectedRevision) &&
         expectedRevision >= 0 && expectedRevision < revision &&
-        keys.length > 0 && keys.every(isUserAccountSettingKey) && removes.length === 0;
+        keys.length > 0 && keys.every(isUserAccountSettingKey) &&
+        keys.every((key) => parseUserAccountSettingKey(key)?.setting !== "userAccumulatedBonus") &&
+        removes.length === 0;
       if (!isStaleCounterSnapshot && !isStaleUserSettingWrite) {
         throw new ApiError(409, "state_revision_conflict", "El estado compartido cambió; recargá y revisá antes de volver a guardar.");
       }

@@ -194,6 +194,36 @@ test("validates workspace user-setting keys and values by platform account", () 
     ),
     false
   );
+  const accumulatedBonusKey =
+    "userSetting:userAccumulatedBonus:ganamos:nawe7500f";
+  assert.equal(validateUserAccountSettingValue(accumulatedBonusKey, {
+    amount: 3500,
+    pending: null
+  }), true);
+  assert.equal(validateUserAccountSettingValue(accumulatedBonusKey, {
+    amount: 3500,
+    pending: {
+      id: "33333333-3333-4333-8333-333333333333",
+      operation: "deposit",
+      previousAmount: 3500,
+      nextAmount: 5500,
+      startedAt: Date.now()
+    }
+  }), true);
+  assert.equal(validateUserAccountSettingValue(accumulatedBonusKey, {
+    amount: -1,
+    pending: null
+  }), false);
+  assert.equal(validateUserAccountSettingValue(accumulatedBonusKey, {
+    amount: 3500,
+    pending: {
+      id: "not-a-uuid",
+      operation: "deposit",
+      previousAmount: 3500,
+      nextAmount: 5500,
+      startedAt: Date.now()
+    }
+  }), false);
   assert.equal(
     parseUserAccountSettingKey("userSetting:unknown:ganamos:nawe7500f"),
     null

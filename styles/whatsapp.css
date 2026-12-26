@@ -1915,6 +1915,15 @@
   color: #79d8f2;
 }
 
+.accumulated-bonus-amount {
+  display: block;
+}
+
+.accumulated-bonus-amount[hidden],
+.amount-shortcuts[hidden] {
+  display: none;
+}
+
 .contact-indicators {
   position: fixed;
   display: flex;
@@ -3044,6 +3053,37 @@ button:disabled {
 .dialog[data-operation="bonus-disabled-confirmation"] .dialog-actions button.secondary {
   border-color: #806e39;
   color: #f8e7b4;
+}
+
+.dialog[data-operation="accumulated-bonus-confirmation"] {
+  border-color: #79d8f2;
+}
+
+.dialog[data-operation="accumulated-bonus-confirmation"] h2 {
+  color: #79d8f2;
+}
+
+.dialog[data-operation="accumulated-bonus-confirmation"] .dialog-actions {
+  border-top-color: #426c79;
+}
+
+.accumulated-bonus-continue {
+  border-color: #79d8f2;
+  color: #172426;
+  background: #79d8f2;
+}
+
+.accumulated-bonus-continue:hover:not(:disabled) {
+  background: #95e4fa;
+}
+
+.dialog[data-operation="accumulated-bonus-confirmation"] .dialog-actions button.secondary {
+  border-color: #426c79;
+  color: #d8f6ff;
+}
+
+.accumulated-bonus-resolution-actions {
+  flex-wrap: wrap;
 }
 
 .movement-history-dialog {

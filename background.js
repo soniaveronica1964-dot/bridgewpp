@@ -3133,7 +3133,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           revision: cachedStateRevision
         }))
       : message.type === "STATE_SET"
-      ? writeExtensionState(message.changes, [], message.expectedRevision)
+      ? writeExtensionState(message.changes, message.removes ?? [], message.expectedRevision)
         .then(({ revision, changeRevision }) => ({ ok: true, revision, changeRevision }))
       : message.type === "STATE_REMOVE"
         ? writeExtensionState({}, message.removes, message.expectedRevision)

@@ -12,6 +12,7 @@
   const PENDING_WITHDRAWAL_YELLOW_AGE_MS = 7 * 60_000;
   const PENDING_WITHDRAWAL_ORANGE_AGE_MS = 10 * 60_000;
   const PENDING_WITHDRAWAL_RED_AGE_MS = 15 * 60_000;
+  const PENDING_ACCUMULATED_BONUS_REVIEW_DELAY_MS = 2 * 60_000;
   const ACTIVE_BONUS_CONFIG_KEY = "activeBonusConfig";
   const PLATFORM_OUTAGE_CONFIG_KEY = "platformOutageConfig";
   const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
@@ -19,6 +20,7 @@
   const SPORT_BETS_DISABLED_USERS_KEY = "sportBetsDisabledUsers";
   const USER_BONUS_DISABLED_KEY = "userBonusDisabled";
   const USER_ACCUMULATES_BONUSES_KEY = "userAccumulatesBonuses";
+  const USER_ACCUMULATED_BONUS_KEY = "userAccumulatedBonus";
   const USER_BLOCKED_KEY = "userBlocked";
   const USER_WITHDRAWAL_LIMIT_KEY = "userWithdrawalLimit";
   const LAST_CREATE_DESTINATION_KEY = "lastCreateUserDestinationId";
@@ -1143,6 +1145,7 @@
       "sportBetsDisabled",
       "userBonusDisabled",
       "userAccumulatesBonuses",
+      "userAccumulatedBonus",
       "userBlocked",
       "userWithdrawalLimit",
       "userRelatedContacts"
@@ -1300,12 +1303,40 @@
   }
 
   async function saveUserAccumulatesBonuses(preferenceId, enabled) {
-    await saveUserPreference(
+    const { accountKeys, legacyKey } = getUserPreferenceKeys(
       preferenceId,
       "userAccumulatesBonuses",
-      getUserAccumulatesBonusesKey,
-      enabled
+      getUserAccumulatesBonusesKey
     );
+    const keys = accountKeys.length ? accountKeys : [legacyKey];
+    const changes = Object.fromEntries(keys.map((key) => [key, enabled]));
+    if (!enabled) {
+      const accumulatedBonusKeys = (preferenceId.accounts || []).map((account) =>
+        getUserAccountSettingKey(USER_ACCUMULATED_BONUS_KEY, account));
+      await stateStorage.update(changes, accumulatedBonusKeys);
+      return;
+    }
+    await stateStorage.set(changes);
+  }
+
+  function getUserAccumulatedBonusKey(platform, username) {
+    return getUserAccountSettingKey(USER_ACCUMULATED_BONUS_KEY, {
+      platform,
+      username: username.toLowerCase()
+    });
+  }
+
+  async function readUserAccumulatedBonus(platform, username) {
+    const key = getUserAccumulatedBonusKey(platform, username);
+    return readUserAccumulatedBonusState(key);
+  }
+
+  async function writeUserAccumulatedBonus(key, amount, pending = null) {
+    if (amount > 0 || pending) {
+      await stateStorage.set({ [key]: { amount, pending } });
+    } else {
+      await stateStorage.remove(key);
+    }
   }
 
   function getUserBlockedKey(preferenceId) {
@@ -6098,6 +6129,39 @@
     host.dataset.accumulatesBonuses = String(enabled);
     const label = host.shadowRoot?.querySelector(".accumulates-bonuses-label");
     if (label) label.hidden = !enabled;
+    void refreshUserAccumulatedBonusesPresentation(host);
+  }
+
+  async function refreshUserAccumulatedBonusesPresentation(host) {
+    const accountsKey = host.dataset.accounts;
+    const amountLabel = host.shadowRoot?.querySelector(".accumulated-bonus-amount");
+    if (!amountLabel) return;
+    amountLabel.replaceChildren();
+    amountLabel.hidden = true;
+    if (host.dataset.accumulatesBonuses !== "true") return;
+    const accounts = [
+      ["ganamos", host.dataset.username],
+      ["multipanel", host.dataset.multipanelUsername]
+    ].filter(([, username]) => username);
+    try {
+      const accumulatedBonuses = await Promise.all(accounts.map(async ([platform, username]) => ({
+        platform,
+        username,
+        ...(await readUserAccumulatedBonus(platform, username))
+      })));
+      if (host.dataset.accounts !== accountsKey ||
+        host.dataset.accumulatesBonuses !== "true") return;
+      for (const { platform, amount } of accumulatedBonuses) {
+        if (amount <= 0) continue;
+        const line = document.createElement("span");
+        line.textContent =
+          `${platform === "ganamos" ? "Ganamos" : "MultiPanel"}: ($${formatBalance(amount)})`;
+        amountLabel.append(line);
+      }
+      amountLabel.hidden = amountLabel.childElementCount === 0;
+    } catch (error) {
+      console.error("[Ganamos balance extension] No se pudo cargar el monto del bono acumulado.", error);
+    }
   }
 
   function updateDepositAdvertisingVisibility(advertisingEnabled) {
@@ -7976,6 +8040,336 @@
       root.append(modal);
       cancel.focus();
     });
+  }
+
+  function confirmAccumulatedBonusDeposit(root, username, platform, previousBonus, newBonus) {
+    return new Promise((resolve) => {
+      let answered = false;
+      const finish = (shouldContinue) => {
+        if (answered) return;
+        answered = true;
+        modal.remove();
+        resolve(shouldContinue);
+      };
+      const modal = document.createElement("div");
+      modal.className = "modal accumulated-bonus-modal";
+      registerModalEscapeHandler(modal, () => finish(false));
+      modal.addEventListener("click", (event) => {
+        if (event.target === modal) finish(false);
+      });
+      const dialog = document.createElement("section");
+      dialog.className = "dialog";
+      dialog.dataset.operation = "accumulated-bonus-confirmation";
+      dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
+      const title = document.createElement("h2");
+      title.textContent = "Bono acumulado";
+      const message = document.createElement("p");
+      message.className = "notice";
+      const nextBonus = Math.round((previousBonus + newBonus) * 100) / 100;
+      const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+      message.textContent =
+        `${username} posee un bono acumulado de $${formatCurrency(previousBonus)} en ${platformName}. ` +
+        `Con esta carga, el acumulado pasará a ser de $${formatCurrency(nextBonus)}. ` +
+        "¿Estás seguro de que deseas continuar?";
+      const actions = document.createElement("div");
+      actions.className = "dialog-actions";
+      const actionButtons = document.createElement("div");
+      actionButtons.className = "dialog-action-buttons";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "secondary";
+      cancel.textContent = "Cancelar";
+      cancel.addEventListener("click", () => finish(false));
+      const accept = document.createElement("button");
+      accept.type = "button";
+      accept.className = "accumulated-bonus-continue";
+      accept.textContent = "Aceptar";
+      accept.addEventListener("click", () => finish(true));
+      actionButtons.append(cancel, accept);
+      actions.append(actionButtons);
+      dialog.append(title, message, actions);
+      modal.append(dialog);
+      root.append(modal);
+      cancel.focus();
+    });
+  }
+
+  function resolvePendingAccumulatedBonus(root, username, platform, state) {
+    return new Promise((resolve) => {
+      let answered = false;
+      const finish = (decision) => {
+        if (answered) return;
+        answered = true;
+        modal.remove();
+        resolve(decision);
+      };
+      const modal = document.createElement("div");
+      modal.className = "modal accumulated-bonus-modal";
+      registerModalEscapeHandler(modal, () => finish(null));
+      modal.addEventListener("click", (event) => {
+        if (event.target === modal) finish(null);
+      });
+      const dialog = document.createElement("section");
+      dialog.className = "dialog";
+      dialog.dataset.operation = "accumulated-bonus-confirmation";
+      dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
+      const title = document.createElement("h2");
+      title.textContent = "Operación pendiente de confirmar";
+      const message = document.createElement("p");
+      message.className = "notice";
+      const isDeposit = state.pending.operation === "deposit";
+      const operationName = isDeposit ? "La carga" : "El retiro";
+      const platformName = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+      message.textContent =
+        `${operationName} anterior de ${username} en ${platformName} quedó sin confirmación. ` +
+        `Verificá la operación en la plataforma. Si ${isDeposit ? "se acreditó" : "se completó"}, ` +
+        "se actualizará el acumulado; si no, se conservará el monto anterior.";
+      const actions = document.createElement("div");
+      actions.className = "dialog-actions";
+      const actionButtons = document.createElement("div");
+      actionButtons.className = "dialog-action-buttons accumulated-bonus-resolution-actions";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "secondary";
+      cancel.textContent = "Cancelar";
+      cancel.addEventListener("click", () => finish(null));
+      const notApplied = document.createElement("button");
+      notApplied.type = "button";
+      notApplied.className = "secondary";
+      notApplied.textContent = isDeposit ? "No se acreditó" : "No se completó";
+      notApplied.addEventListener("click", () => finish(false));
+      const applied = document.createElement("button");
+      applied.type = "button";
+      applied.className = "accumulated-bonus-continue";
+      applied.textContent = isDeposit ? "Sí, se acreditó" : "Sí, se completó";
+      applied.addEventListener("click", () => finish(true));
+      actionButtons.append(cancel, notApplied, applied);
+      actions.append(actionButtons);
+      dialog.append(title, message, actions);
+      modal.append(dialog);
+      root.append(modal);
+      cancel.focus();
+    });
+  }
+
+  async function reserveUserAccumulatedBonus(
+    key,
+    operation,
+    expectedAmount,
+    previousAmount,
+    nextAmount
+  ) {
+    const current = await readUserAccumulatedBonusState(key);
+    if (current.pending) {
+      throw new Error("Hay una operación anterior del bono acumulado pendiente de confirmar.");
+    }
+    if (current.amount !== expectedAmount) {
+      throw new Error("El acumulado cambió en otra sesión; revisá el chat y volvé a intentar.");
+    }
+    const pending = {
+      id: crypto.randomUUID(),
+      operation,
+      previousAmount,
+      nextAmount,
+      startedAt: Date.now()
+    };
+    await stateStorage.set({
+      [key]: { amount: previousAmount, pending }
+    });
+    return { key, ...pending };
+  }
+
+  async function readUserAccumulatedBonusState(key) {
+    const stored = await stateStorage.get(key);
+    if (!Object.hasOwn(stored, key)) return { key, amount: 0, pending: null };
+    const value = stored[key];
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).sort().join(",") !== "amount,pending" ||
+      typeof value.amount !== "number" || !Number.isFinite(value.amount) || value.amount < 0 ||
+      !(value.pending === null || (
+        value.pending && typeof value.pending === "object" &&
+        Object.keys(value.pending).sort().join(",") ===
+          "id,nextAmount,operation,previousAmount,startedAt" &&
+        typeof value.pending.id === "string" && PROFILE_ID_PATTERN.test(value.pending.id) &&
+        ["deposit", "withdrawal"].includes(value.pending.operation) &&
+        typeof value.pending.previousAmount === "number" &&
+        Number.isFinite(value.pending.previousAmount) &&
+        value.pending.previousAmount === value.amount &&
+        typeof value.pending.nextAmount === "number" &&
+        Number.isFinite(value.pending.nextAmount) &&
+        value.pending.nextAmount >= 0 &&
+        (value.pending.operation !== "withdrawal" || value.pending.nextAmount === 0) &&
+        Number.isSafeInteger(value.pending.startedAt) && value.pending.startedAt >= 0
+      ))) {
+      throw new Error("El estado del bono acumulado no tiene un formato válido.");
+    }
+    return { key, ...value };
+  }
+
+  async function finishUserAccumulatedBonusReservation(reservation, confirmed) {
+    const current = await readUserAccumulatedBonusState(reservation.key);
+    if (current.pending?.id !== reservation.id) {
+      throw new Error("La reserva del bono acumulado cambió; no se pudo confirmar su estado.");
+    }
+    const amount = confirmed ? reservation.nextAmount : reservation.previousAmount;
+    await writeUserAccumulatedBonus(reservation.key, amount);
+  }
+
+  async function settlePendingUserAccumulatedBonus(host, root, username, platform, state) {
+    if (Date.now() - state.pending.startedAt < PENDING_ACCUMULATED_BONUS_REVIEW_DELAY_MS) {
+      showToast(
+        host,
+        username,
+        "La operación del bono todavía puede estar en curso. Esperá antes de resolverla y no repitas la carga o el retiro.",
+        "warning"
+      );
+      return false;
+    }
+    const decision = await resolvePendingAccumulatedBonus(root, username, platform, state);
+    if (decision === null) return false;
+    await finishUserAccumulatedBonusReservation({ key: state.key, ...state.pending }, decision);
+    showToast(
+      host,
+      username,
+      decision
+        ? state.pending.operation === "withdrawal"
+          ? "Se registró el retiro y se borró el bono acumulado."
+          : "Se actualizó el bono acumulado."
+        : "Se conservó el acumulado anterior.",
+      "success"
+    );
+    return true;
+  }
+
+  async function queryAccumulationBalance(host, accountsKey, platform, username) {
+    const response = await chrome.runtime.sendMessage({
+      type: "BALANCE_REQUEST",
+      data: { nombre: username, platform, force: true }
+    });
+    if (!response?.ok) {
+      throw new Error(response?.error || "No se pudo consultar el saldo para verificar el bono acumulado.");
+    }
+    if (host.dataset.accounts !== accountsKey) {
+      throw new Error("El chat cambió; volvé a iniciar la operación.");
+    }
+    const balance = parseBalance(response.balance);
+    if (balance === null || balance < 0) {
+      throw new Error("El saldo consultado no es válido para verificar el bono acumulado.");
+    }
+    return balance;
+  }
+
+  async function prepareAccumulatedBonusDeposit(
+    host,
+    root,
+    accountsKey,
+    platform,
+    username,
+    newBonus
+  ) {
+    const preferenceId = getSportBetsPreferenceId(host);
+    if (!await readUserAccumulatesBonuses(preferenceId)) return null;
+    let state = await readUserAccumulatedBonus(
+      platform,
+      username
+    );
+    if (state.pending) {
+      await settlePendingUserAccumulatedBonus(host, root, username, platform, state);
+      return { cancelled: true };
+    }
+    const initialAmount = state.amount;
+    const initialBalance = initialAmount > 0
+      ? await queryAccumulationBalance(host, accountsKey, platform, username)
+      : null;
+    let depositPlan = BridgeWppBonusAccumulation.calculateDeposit(
+      initialAmount,
+      initialBalance,
+      newBonus
+    );
+    if (depositPlan.shouldConfirm &&
+      !await confirmAccumulatedBonusDeposit(
+        root,
+        username,
+        platform,
+        depositPlan.effectiveAmount,
+        newBonus
+      )) {
+      return { cancelled: true };
+    }
+    if (host.dataset.accounts !== accountsKey ||
+      !await readUserAccumulatesBonuses(getSportBetsPreferenceId(host))) {
+      return { cancelled: true };
+    }
+    state = await readUserAccumulatedBonus(platform, username);
+    if (host.dataset.accounts !== accountsKey) {
+      throw new Error("El chat cambió; volvé a iniciar la carga.");
+    }
+    if (state.pending || state.amount !== initialAmount) {
+      throw new Error("El acumulado cambió en otra sesión; revisá el chat y volvé a iniciar la carga.");
+    }
+    if (initialAmount > 0) {
+      const currentBalance = await queryAccumulationBalance(host, accountsKey, platform, username);
+      const currentPlan = BridgeWppBonusAccumulation.calculateDeposit(
+        initialAmount,
+        currentBalance,
+        newBonus
+      );
+      if (currentPlan.effectiveAmount !== depositPlan.effectiveAmount) {
+        throw new Error("El saldo cambió mientras confirmabas; volvé a consultar antes de cargar.");
+      }
+      depositPlan = currentPlan;
+    }
+    if (depositPlan.effectiveAmount === 0 && depositPlan.nextAmount === 0) {
+      if (state.amount > 0) await stateStorage.remove(state.key);
+      return null;
+    }
+    return reserveUserAccumulatedBonus(
+      state.key,
+      "deposit",
+      state.amount,
+      depositPlan.effectiveAmount,
+      depositPlan.nextAmount
+    );
+  }
+
+  async function prepareAccumulatedBonusWithdrawal(
+    host,
+    root,
+    accountsKey,
+    platform,
+    username,
+    loadAmount,
+    recoveryPercent
+  ) {
+    if (!await readUserAccumulatesBonuses(getSportBetsPreferenceId(host))) return null;
+    const state = await readUserAccumulatedBonus(platform, username);
+    if (state.pending) {
+      await settlePendingUserAccumulatedBonus(host, root, username, platform, state);
+      return { cancelled: true };
+    }
+    if (state.amount <= 0) return null;
+    if (host.dataset.accounts !== accountsKey) {
+      throw new Error("El chat cambió; volvé a iniciar el retiro.");
+    }
+    if (loadAmount !== state.amount || recoveryPercent !== 100) {
+      throw new Error("Se actualizó el bono acumulado del usuario. Revisá los datos del retiro e intentá de nuevo.");
+    }
+    const latest = await readUserAccumulatedBonus(platform, username);
+    if (host.dataset.accounts !== accountsKey) {
+      throw new Error("El chat cambió; volvé a iniciar el retiro.");
+    }
+    if (latest.pending || latest.amount !== state.amount) {
+      throw new Error("El acumulado cambió en otra sesión; revisá el chat y volvé a iniciar el retiro.");
+    }
+    return reserveUserAccumulatedBonus(
+      state.key,
+      "withdrawal",
+      state.amount,
+      state.amount,
+      0
+    );
   }
 
   function confirmLastDepositAfterWithdrawal(root, withdrawal) {
@@ -11389,6 +11783,10 @@
     accumulatesBonusesLabel.className = "sport-bets-label accumulates-bonuses-label";
     accumulatesBonusesLabel.textContent = "Acumula Bonos";
     accumulatesBonusesLabel.hidden = true;
+    const accumulatedBonusAmount = document.createElement("span");
+    accumulatedBonusAmount.className = "accumulated-bonus-amount";
+    accumulatedBonusAmount.hidden = true;
+    accumulatesBonusesLabel.append(accumulatedBonusAmount);
     balanceContent.append(balanceLine, sportBetsLabel, bonusDisabledLabel, accumulatesBonusesLabel);
     status.append(balanceContent);
     const actions = document.createElement("div");
@@ -12597,6 +12995,7 @@
     let bonusDisabled = host.dataset.bonusDisabled === "true";
     let modal = null;
     let refreshDepositBonusUi = () => {};
+    let refreshAccumulatedWithdrawalFields = async () => {};
     const shouldLazyLoadActiveBonusConfig = operation === "deposit" &&
       !advertisingDeposit &&
       !skipAutomaticBonus &&
@@ -12710,6 +13109,7 @@
       platformButtons.set(platform, button);
       button.setAttribute("aria-pressed", String(platform === selectedPlatform));
       button.addEventListener("click", () => {
+        if (confirm?.disabled) return;
         selectedPlatform = platform;
         for (const option of selector.querySelectorAll("button")) {
           option.setAttribute("aria-pressed", String(option.dataset.platform === selectedPlatform));
@@ -12717,6 +13117,7 @@
         if (operation === "deposit") depositSummary.dataset.platform = selectedPlatform;
         else withdrawalSummary.dataset.platform = selectedPlatform;
         if (operation === "deposit") applyPlatformBonus();
+        else void refreshAccumulatedWithdrawalFields();
         confirm.textContent = "Confirmar";
       });
       selector.append(button);
@@ -12762,7 +13163,9 @@
       const amount = numericInputValue(amountInput) || 0;
       const load = numericInputValue(loadAmountInput) || 0;
       const percent = numericInputValue(recoveryPercentInput) || 0;
-      const bonus = Math.ceil(load * percent / 100);
+      const bonus = automaticAccumulatedBonusAmount !== null
+        ? automaticAccumulatedBonusAmount
+        : Math.ceil(load * percent / 100);
       withdrawalFinalLine.textContent = `Retiro Final: $${formatBalance(amount - bonus)}`;
       recoveryBonusLine.textContent = `Bono a Recuperar: $${formatBalance(bonus)}`;
     };
@@ -12771,6 +13174,7 @@
     let bonusPercentInput = null;
     let loadAmountInput = null;
     let recoveryPercentInput = null;
+    let automaticAccumulatedBonusAmount = null;
     let lastAutomaticWithdrawalAdjustment = null;
     let loadingLastDeposit = false;
     if (operation === "deposit") {
@@ -12942,7 +13346,93 @@
       recoveryPercentLabel.append(createInputAffix(recoveryPercentInput, "%", "suffix"));
       recoveryFields.append(loadLabel, recoveryPercentLabel);
       dialog.append(recoveryFields);
-      dialog.append(createPercentageShortcuts(recoveryPercentInput).element);
+      const recoveryPercentageShortcuts = createPercentageShortcuts(recoveryPercentInput);
+      dialog.append(recoveryPercentageShortcuts.element);
+      refreshAccumulatedWithdrawalFields = async (checkBalance = false) => {
+        if (host.dataset.accumulatesBonuses !== "true") {
+          if (automaticAccumulatedBonusAmount !== null) {
+            loadAmountInput.value = "";
+            recoveryPercentInput.value = "";
+            loadAmountInput.dispatchEvent(new Event("input", { bubbles: true }));
+            recoveryPercentInput.dispatchEvent(new Event("input", { bubbles: true }));
+            automaticAccumulatedBonusAmount = null;
+          }
+          loadAmountInput.readOnly = false;
+          recoveryPercentInput.readOnly = false;
+          loadLastDepositButton.disabled = false;
+          recoveryPercentageShortcuts.element.hidden = false;
+          return true;
+        }
+        const platform = selectedPlatform;
+        const username = getPlatformUsername(platform);
+        if (!username || host.dataset.accounts !== openedAccountsKey) return false;
+        try {
+          const enabled = await readUserAccumulatesBonuses(getSportBetsPreferenceId(host));
+          const state = enabled
+            ? await readUserAccumulatedBonus(platform, username)
+            : { amount: 0, pending: null };
+          if (host.dataset.accounts !== openedAccountsKey || selectedPlatform !== platform) return false;
+          let amount = state.pending ? state.pending.previousAmount : state.amount;
+          if (checkBalance && amount > 0 && !state.pending) {
+            const balance = await queryAccumulationBalance(
+              host,
+              openedAccountsKey,
+              platform,
+              username
+            );
+            if (balance < amount) {
+              await stateStorage.remove(state.key);
+              amount = 0;
+            }
+          }
+          if (amount > 0) {
+            loadingLastDeposit = true;
+            try {
+              loadAmountInput.value = formatBalance(amount);
+              recoveryPercentInput.value = "100";
+              loadAmountInput.dispatchEvent(new Event("input", { bubbles: true }));
+              recoveryPercentInput.dispatchEvent(new Event("input", { bubbles: true }));
+            } finally {
+              loadingLastDeposit = false;
+            }
+            automaticAccumulatedBonusAmount = amount;
+            loadAmountInput.readOnly = true;
+            recoveryPercentInput.readOnly = true;
+            loadLastDepositButton.disabled = true;
+            loadLastDepositButton.title =
+              "Se está recuperando el bono acumulado completo de esta plataforma";
+            recoveryPercentageShortcuts.element.hidden = true;
+          } else {
+            if (automaticAccumulatedBonusAmount !== null) {
+              loadAmountInput.value = "";
+              recoveryPercentInput.value = "";
+              loadAmountInput.dispatchEvent(new Event("input", { bubbles: true }));
+              recoveryPercentInput.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            automaticAccumulatedBonusAmount = null;
+            loadAmountInput.readOnly = false;
+            recoveryPercentInput.readOnly = false;
+            loadLastDepositButton.disabled = false;
+            loadLastDepositButton.title =
+              "Cargar los datos del último depósito de esta plataforma";
+            recoveryPercentageShortcuts.element.hidden = false;
+          }
+          updateWithdrawalSummary();
+          return true;
+        } catch (error) {
+          console.error(
+            "[Ganamos balance extension] No se pudo cargar el bono acumulado para el retiro.",
+            error
+          );
+          showToast(
+            host,
+            username,
+            error.message || "No se pudo cargar el bono acumulado para el retiro.",
+            "error"
+          );
+          return false;
+        }
+      };
       const clearAutomaticWithdrawalAdjustment = () => {
         if (!loadingLastDeposit) lastAutomaticWithdrawalAdjustment = null;
       };
@@ -12959,6 +13449,7 @@
         updateWithdrawalSummary();
       });
       updateWithdrawalSummary();
+      void refreshAccumulatedWithdrawalFields();
     }
 
     const loadWithdrawalBalance = async (balancePlatform, fillAmount = false, roundingUnit = 1) => {
@@ -13227,6 +13718,12 @@
     else updateWithdrawalSummary();
     dialog.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (operation === "withdrawal") {
+        confirm.disabled = true;
+        const accumulatedFieldsReady = await refreshAccumulatedWithdrawalFields(true);
+        confirm.disabled = false;
+        if (!accumulatedFieldsReady) return;
+      }
       const enteredAmount = numericInputValue(amountInput);
       const amountIsEmpty = amountInput.value.trim() === "";
       const numericBonus = numericInputValue(bonusInput);
@@ -13292,7 +13789,9 @@
       const recoveryPercent = operation === "withdrawal"
         ? numericInputValue(recoveryPercentInput) || 0
         : 0;
-      const recoveryBonusValue = Math.ceil(recoveryLoad * recoveryPercent / 100);
+      const recoveryBonusValue = automaticAccumulatedBonusAmount !== null
+        ? automaticAccumulatedBonusAmount
+        : Math.ceil(recoveryLoad * recoveryPercent / 100);
       if (operation === "withdrawal") {
         const username = getPlatformUsername(selectedPlatform);
         confirm.disabled = true;
@@ -13344,6 +13843,7 @@
         return;
       }
       const cajaSyncId = crypto.randomUUID();
+      let accumulatedBonusReservation = null;
       if (operation === "deposit" && bonusDisabled && !advertisingDeposit && bonusValue > 0) {
         confirm.disabled = true;
         const shouldContinue = await confirmDisabledBonusDeposit(
@@ -13355,6 +13855,42 @@
         confirm.disabled = false;
         if (!shouldContinue || host.dataset.accounts !== openedAccountsKey) return;
       }
+      confirm.disabled = true;
+      try {
+        const reservation = host.dataset.accumulatesBonuses !== "true"
+          ? null
+          : operation === "deposit"
+          ? await prepareAccumulatedBonusDeposit(
+            host,
+            root,
+            openedAccountsKey,
+            selectedPlatform,
+            username,
+            bonusValue
+          )
+          : await prepareAccumulatedBonusWithdrawal(
+            host,
+            root,
+            openedAccountsKey,
+            selectedPlatform,
+            username,
+            recoveryLoad,
+            recoveryPercent
+          );
+        confirm.disabled = false;
+        if (reservation?.cancelled) return;
+        accumulatedBonusReservation = reservation;
+      } catch (error) {
+        confirm.disabled = false;
+        console.error("[Ganamos balance extension] No se pudo preparar el bono acumulado.", error);
+        showToast(
+          host,
+          username,
+          error.message || "No se pudo validar el bono acumulado; la operación no se envió.",
+          "error"
+        );
+        return;
+      }
       const performTransactionRequest = async (attempt = 0) => {
         confirm.disabled = true;
         showToast(host, username,
@@ -13363,6 +13899,7 @@
             : "Enviando solicitud...",
           "warning");
         root.replaceChildren();
+        let transactionAccepted = false;
         try {
           const response = await chrome.runtime.sendMessage({
             type: "TRANSACTION_REQUEST",
@@ -13375,6 +13912,7 @@
             }
           });
           if (!response?.ok) throw new Error(response?.error || "La API no confirmó la operación.");
+          transactionAccepted = true;
           let bonusClipboardWriteFailed = false;
           if (operation === "deposit" && activeBonusConfig?.copyBonus === true && bonusValue > 0) {
             try {
@@ -13389,6 +13927,28 @@
           const bonusSummary = `$${formatCurrency(bonusValue)}`;
           const pendingVerification = operation === "deposit" &&
             response.verification?.status !== "verified";
+          if (accumulatedBonusReservation && !pendingVerification) {
+            try {
+              await finishUserAccumulatedBonusReservation(
+                accumulatedBonusReservation,
+                true
+              );
+              accumulatedBonusReservation = null;
+            } catch (error) {
+              console.error(
+                "[Ganamos balance extension] La operación se completó, pero no se pudo confirmar el bono acumulado.",
+                error
+              );
+              showToast(
+                host,
+                username,
+                "La operación se completó, pero el acumulado quedó pendiente de confirmar. Revisá la plataforma antes de volver a operar.",
+                "error",
+                `accumulated-bonus:${openedAccountsKey}:${selectedPlatform}`,
+                selectedPlatform
+              );
+            }
+          }
           const cajaBonusValue = operation === "deposit" ? bonusValue : recoveryBonusValue;
           const cajaBonusSyncData = !pendingVerification && cajaBonusValue > 0
             ? {
@@ -13481,6 +14041,28 @@
               }
             }, 10_000);
             return;
+          }
+          if (accumulatedBonusReservation && !transactionAccepted) {
+            try {
+              await finishUserAccumulatedBonusReservation(
+                accumulatedBonusReservation,
+                false
+              );
+              accumulatedBonusReservation = null;
+            } catch (stateError) {
+              console.error(
+                "[Ganamos balance extension] No se pudo liberar la reserva del bono acumulado tras fallar la operación.",
+                stateError
+              );
+              showToast(
+                host,
+                username,
+                "La operación falló y el acumulado quedó pendiente de confirmar. Revisá la plataforma antes de volver a operar.",
+                "error",
+                `accumulated-bonus:${openedAccountsKey}:${selectedPlatform}`,
+                selectedPlatform
+              );
+            }
           }
           showToast(
             host,

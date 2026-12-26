@@ -21,7 +21,13 @@
   "content_scripts": [
     {
       "matches": ["https://web.whatsapp.com/*"],
-      "js": ["state-storage.js", "content/whatsapp.js", "content/status.js", "content/bridge.js"],
+      "js": [
+        "state-storage.js",
+        "content/bonus-accumulation.js",
+        "content/whatsapp.js",
+        "content/status.js",
+        "content/bridge.js"
+      ],
       "run_at": "document_idle"
     },
     {

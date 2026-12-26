@@ -112,6 +112,15 @@
           : {})
       }).then(() => undefined);
     },
+    update(changes, removes = []) {
+      return send("STATE_SET", {
+        changes,
+        removes,
+        ...(Number.isSafeInteger(lastWorkspaceRevision)
+          ? { expectedRevision: lastWorkspaceRevision }
+          : {})
+      }).then(() => undefined);
+    },
     onChanged: Object.freeze({
       addListener(listener) {
         listeners.add(listener);

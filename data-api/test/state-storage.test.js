@@ -44,7 +44,8 @@ test("extension storage adapter routes reads and revisioned writes through the s
       profiles: [{ profile_id: "33333333-3333-4333-8333-333333333333", profile_name: "PC 1" }]
     },
     { ok: true, revision: 8, changeRevision: 12 },
-    { ok: true, revision: 9, changeRevision: 13 }
+    { ok: true, revision: 9, changeRevision: 13 },
+    { ok: true, revision: 10, changeRevision: 14 }
   ];
   const context = vm.createContext({
     chrome: {
@@ -119,11 +120,15 @@ test("extension storage adapter routes reads and revisioned writes through the s
   assert.equal(withdrawals.profiles[0].profile_name, "PC 1");
   await context.stateStorage.set({ activeBonusConfig: { enabled: true } });
   await context.stateStorage.remove("activeBonusConfig");
+  await context.stateStorage.update(
+    { userSetting: { amount: 3500, pending: null } },
+    ["userSetting:obsolete"]
+  );
 
   assert.deepEqual(messages.map(({ type }) => type), [
     "STATE_GET", "MOVEMENTS_GET", "MOVEMENTS_GET", "ADVERTISING_STATS_GET", "ADVERTISING_STATS_GET",
     "WITHDRAWAL_RECORD", "WITHDRAWALS_GET",
-    "STATE_SET", "STATE_REMOVE"
+    "STATE_SET", "STATE_REMOVE", "STATE_SET"
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(messages[1].filters)), {
     contactKey: "contact-1",
@@ -161,6 +166,12 @@ test("extension storage adapter routes reads and revisioned writes through the s
   assert.equal(messages[7].expectedRevision, 7);
   assert.equal(messages[8].expectedRevision, 8);
   assert.deepEqual(JSON.parse(JSON.stringify(messages[8].removes)), ["activeBonusConfig"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(messages[9])), {
+    type: "STATE_SET",
+    changes: { userSetting: { amount: 3500, pending: null } },
+    removes: ["userSetting:obsolete"],
+    expectedRevision: 9
+  });
   listeners[0]({
     type: "STATE_CHANGED",
     changes: { activeBonusConfig: { oldValue: { enabled: true }, newValue: { enabled: false } } }
