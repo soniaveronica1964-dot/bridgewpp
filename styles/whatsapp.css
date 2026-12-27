@@ -1596,6 +1596,62 @@
   width: 100%;
 }
 
+.active-bonus-status-age-setting {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 7px;
+  padding: 9px 10px;
+  border: 1px solid #596966;
+  border-radius: 12px;
+  background: #202d2d;
+}
+
+.active-bonus-status-age-heading {
+  color: #d7dfdd;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.active-bonus-status-age-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.active-bonus-status-age-preset {
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 4px;
+  border: 1px solid #596966;
+  border-radius: 8px;
+  color: #d6dfdc;
+  background: #263432;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.active-bonus-status-age-preset:hover:not(:disabled) {
+  background: #344340;
+}
+
+.active-bonus-status-age-preset[aria-pressed="true"],
+.active-bonus-status-age-preset[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: #ff9f43;
+  color: #ffffff;
+  background: #6a431f;
+}
+
+.active-bonus-status-age-preset:focus-visible {
+  outline: 2px solid #ff9f43;
+  outline-offset: 2px;
+}
+
+.active-bonus-status-age-hint {
+  color: #aab7b4;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .active-bonus-dialog .active-bonus-setting-toggle--copy {
   border: 2px solid #20b986;
 }

@@ -92,7 +92,7 @@ El inventario se deriva de los accesos actuales a `chrome.storage.local` en
 | `userCreationPassword` | Texto. | Contraseña automática para creación/restauración de usuarios. Es secreto. |
 | `remoteCreateDestinations` | Arreglo de hasta tres destinos. | Configuración privada del perfil Chrome; cada elemento puede contener `id`, `name`, `url`, `token`, `ganamosSuffix` y `multiPanelSuffix`. Incluye datos de red y secretos. |
 | `multiPanelSession` | Texto de sesión. | Caché de la sesión que obtiene el service worker desde la pestaña MultiPanel y que puede renovarse al consultar reportes. Es secreto. |
-| `activeBonusConfig` | Objeto o ausencia de clave. | Tipo, estado, porcentajes, plataforma, umbrales y, en el modo misterioso, resultados/pesos. Se guarda por perfil y los secundarios lo reciben de su principal local. |
+| `activeBonusConfig` | Objeto o ausencia de clave. | Tipo, estado, porcentajes, plataforma, umbrales, resultados/pesos del modo misterioso y modo de color del temporizador de Estados. Se guarda por perfil y los secundarios lo reciben de su principal local. |
 | `contactFlowCounters` | Objeto compuesto. | Contadores, paneles, palabras clave, PCs destino y listas de números ya contabilizados. |
 | `agentBalanceView` | Texto de una vista. | Última vista del panel de balances/movimientos. |
 | `agentBalancesMinimized` | Booleano. | Compatibilidad adicional para la vista minimizada; se escribe junto con `agentBalanceView`. |

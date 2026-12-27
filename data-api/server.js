@@ -242,7 +242,7 @@ function buildReport(payload) {
       "multiPanelSession", "activeBonusConfig", "hiddenAdvertisingProfiles", "contactFlowCounters",
       "contactVisualTags",
       "agentBalanceView", "agentBalancesMinimized", "platformOutageConfig",
-      "agentBalanceThresholds"
+      "agentBalanceThresholds", "statusRedAlertIntervalSeconds"
     ].includes(entry.key) && !isUserAccountSettingKey(entry.key)) {
       unknownKeyCount++;
     }
@@ -362,6 +362,7 @@ const PROFILE_SETTING_KEYS = new Set([
   "hiddenAdvertisingProfiles",
   "platformOutageConfig",
   "agentBalanceThresholds",
+  "statusRedAlertIntervalSeconds",
   "agentBalanceView",
   "agentBalancesMinimized"
 ]);
@@ -471,6 +472,11 @@ function validateAgentBalanceThresholds(value) {
     return thresholds.yellow === 0 && thresholds.orange === 0 && thresholds.red === 0 ||
       thresholds.yellow > thresholds.orange && thresholds.orange > thresholds.red;
   });
+}
+
+function validateStatusRedAlertIntervalSeconds(value) {
+  return Number.isSafeInteger(value) && value >= 0 &&
+    value <= Math.floor(Number.MAX_SAFE_INTEGER / 1000);
 }
 
 function stateScope(key) {
@@ -846,6 +852,10 @@ async function writeExtensionState(pool, config, identity, changes, removes, exp
   if (Object.hasOwn(changes, "agentBalanceThresholds") &&
     !validateAgentBalanceThresholds(changes.agentBalanceThresholds)) {
     throw new ApiError(400, "invalid_state", "La configuración de umbrales de balance no es válida.");
+  }
+  if (Object.hasOwn(changes, "statusRedAlertIntervalSeconds") &&
+    !validateStatusRedAlertIntervalSeconds(changes.statusRedAlertIntervalSeconds)) {
+    throw new ApiError(400, "invalid_state", "El intervalo del aviso rojo de Estados no es válido.");
   }
   if (sharedWrite && expectedRevision === undefined) {
     throw new ApiError(428, "state_revision_required", "Las escrituras compartidas requieren la revisión leída para evitar sobrescrituras.");
@@ -3493,6 +3503,7 @@ module.exports = {
   normalizeArgentinaPhone,
   validateUserAccountSettingValue,
   validateAgentBalanceThresholds,
+  validateStatusRedAlertIntervalSeconds,
   validateCounterSnapshot,
   validateDestinations
 };

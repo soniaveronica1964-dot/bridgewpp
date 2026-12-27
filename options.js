@@ -7,6 +7,7 @@ const multiPanelSuffixInput = document.querySelector("#multiPanelSuffix");
 const multiPanelLegacySuffixesInput = document.querySelector("#multiPanelLegacySuffixes");
 const userCreationPasswordInput = document.querySelector("#userCreationPassword");
 const defaultWithdrawalLimitInput = document.querySelector("#defaultWithdrawalLimit");
+const statusRedAlertIntervalSecondsInput = document.querySelector("#statusRedAlertIntervalSeconds");
 const multipanelKeepaliveEnabledInput = document.querySelector("#multipanelKeepaliveEnabled");
 const multipanelKeepaliveUsernameInput = document.querySelector("#multipanelKeepaliveUsername");
 const multipanelKeepaliveRoleHint = document.querySelector("#multipanelKeepaliveRoleHint");
@@ -23,7 +24,9 @@ const agentBalanceThresholdInputs = {
   }
 };
 const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
+const STATUS_RED_ALERT_INTERVAL_SECONDS_KEY = "statusRedAlertIntervalSeconds";
 const MULTIPANEL_KEEPALIVE_CONFIG_KEY = "multipanelSessionKeepaliveConfig";
+const MAX_STATUS_RED_ALERT_INTERVAL_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000);
 const DEFAULT_AGENT_BALANCE_THRESHOLDS = {
   ganamos: { yellow: 0, orange: 0, red: 0 },
   multipanel: { yellow: 0, orange: 0, red: 0 }
@@ -134,6 +137,14 @@ function validateAgentBalanceThresholds(thresholds) {
     };
   }
   return normalized;
+}
+
+function validateStatusRedAlertIntervalSeconds(seconds) {
+  if (!Number.isSafeInteger(seconds) || seconds < 0 ||
+    seconds > MAX_STATUS_RED_ALERT_INTERVAL_SECONDS) {
+    throw new Error("Ingresá un intervalo de aviso rojo entero de segundos, igual o mayor que cero.");
+  }
+  return seconds;
 }
 
 function normalizeMultipanelKeepaliveConfig(config, suffix) {
@@ -1451,6 +1462,8 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   const ganamosSuffix = ganamosSuffixInput.value.trim().toLowerCase();
   const multiPanelSuffix = multiPanelSuffixInput.value.trim().toLowerCase();
   const defaultWithdrawalLimit = Number(defaultWithdrawalLimitInput.value);
+  const rawStatusRedAlertIntervalSeconds = statusRedAlertIntervalSecondsInput.value.trim();
+  let statusRedAlertIntervalSeconds;
   let agentBalanceThresholds;
   if (!["standalone", "primary", "secondary"].includes(role)) {
     status.textContent = "Elegí un modo válido.";
@@ -1462,6 +1475,14 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   }
   if (!Number.isFinite(defaultWithdrawalLimit) || defaultWithdrawalLimit < 0) {
     status.textContent = "Ingresá un monto máximo de retiro predeterminado válido.";
+    return;
+  }
+  try {
+    statusRedAlertIntervalSeconds = validateStatusRedAlertIntervalSeconds(
+      rawStatusRedAlertIntervalSeconds === "" ? NaN : Number(rawStatusRedAlertIntervalSeconds)
+    );
+  } catch (error) {
+    status.textContent = error.message;
     return;
   }
   try {
@@ -1542,6 +1563,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
       userCreationPassword: userCreationPasswordInput.value,
       defaultWithdrawalLimit,
       [AGENT_BALANCE_THRESHOLDS_KEY]: agentBalanceThresholds,
+      [STATUS_RED_ALERT_INTERVAL_SECONDS_KEY]: statusRedAlertIntervalSeconds,
       remoteCreateDestinations: remoteDestinations
     };
     if (role !== "secondary") {
@@ -1586,6 +1608,7 @@ stateStorage.get([
   "userCreationPassword",
   "defaultWithdrawalLimit",
   AGENT_BALANCE_THRESHOLDS_KEY,
+  STATUS_RED_ALERT_INTERVAL_SECONDS_KEY,
   MULTIPANEL_KEEPALIVE_CONFIG_KEY,
   "remoteCreateDestinations"
 ])
@@ -1600,6 +1623,7 @@ stateStorage.get([
     userCreationPassword,
     defaultWithdrawalLimit,
     agentBalanceThresholds,
+    statusRedAlertIntervalSeconds,
     multipanelSessionKeepaliveConfig,
     remoteCreateDestinations
   }) => {
@@ -1621,6 +1645,16 @@ stateStorage.get([
     defaultWithdrawalLimitInput.value = Number.isFinite(defaultWithdrawalLimit) && defaultWithdrawalLimit >= 0
       ? String(defaultWithdrawalLimit)
       : "150000";
+    try {
+      statusRedAlertIntervalSecondsInput.value = String(
+        statusRedAlertIntervalSeconds == null
+          ? 0
+          : validateStatusRedAlertIntervalSeconds(statusRedAlertIntervalSeconds)
+      );
+    } catch (error) {
+      statusRedAlertIntervalSecondsInput.value = "0";
+      status.textContent = `No se pudo cargar el intervalo del aviso rojo: ${error.message}`;
+    }
     try {
       const keepaliveConfig = multipanelSessionKeepaliveConfig == null
         ? { enabled: false, username: "" }

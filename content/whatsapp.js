@@ -55,6 +55,7 @@
   const cajaAgentSyncErrors = new Set();
   const cajaRemoteSyncWarnings = new Set();
   const ACTIVE_BONUS_TYPES = ["none", "simple", "double", "specific", "special", "mysterious"];
+  const STATUS_AGE_COLOR_PRESETS = ["30m", "1h", "2h", "off"];
   const MYSTERIOUS_BONUS_WEIGHTS = [
     [15, 2],
     [20, 6],
@@ -2553,6 +2554,8 @@
       typeof config.activeAdvertising !== "boolean") return null;
     if (config.markUnreadAfterStatusUpdate !== undefined &&
       typeof config.markUnreadAfterStatusUpdate !== "boolean") return null;
+    if (config.statusAgeColorPreset !== undefined &&
+      !STATUS_AGE_COLOR_PRESETS.includes(config.statusAgeColorPreset)) return null;
     if (config.mouseSideButtonsEnabled !== undefined &&
       typeof config.mouseSideButtonsEnabled !== "boolean") return null;
     if (config.advertisingPercent !== undefined &&
@@ -6553,6 +6556,53 @@
       copyBonusLabel,
       invertDepositButtonsLabel
     );
+    let selectedStatusAgeColorPreset = savedConfig?.statusAgeColorPreset || "1h";
+    const statusAgeColorSetting = document.createElement("section");
+    statusAgeColorSetting.className = "active-bonus-status-age-setting";
+    const statusAgeColorHeading = document.createElement("span");
+    statusAgeColorHeading.className = "active-bonus-status-age-heading";
+    statusAgeColorHeading.textContent = "Colores del temporizador de Estados";
+    const statusAgeColorButtons = document.createElement("div");
+    statusAgeColorButtons.className = "active-bonus-status-age-buttons";
+    statusAgeColorButtons.setAttribute("role", "group");
+    statusAgeColorButtons.setAttribute("aria-label", "Umbrales de color del temporizador de Estados");
+    const statusAgeColorOptions = [
+      ["30m", "30m", "Naranja a los 25 min y rojo a los 35 min."],
+      ["1h", "1h", "Naranja a los 55 min y rojo a los 70 min."],
+      ["2h", "2h", "Naranja a los 110 min y rojo a los 130 min."],
+      ["off", "Desactivado", "Mantiene el temporizador sin colorear el botón ni mostrar destellos."]
+    ];
+    const statusAgeColorPresetButtons = [];
+    for (const [preset, label, title] of statusAgeColorOptions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "active-bonus-status-age-preset";
+      button.textContent = label;
+      button.title = title;
+      button.dataset.preset = preset;
+      button.setAttribute("aria-pressed", String(preset === selectedStatusAgeColorPreset));
+      button.addEventListener("click", () => {
+        selectedStatusAgeColorPreset = preset;
+        for (const presetButton of statusAgeColorPresetButtons) {
+          presetButton.setAttribute(
+            "aria-pressed",
+            String(presetButton.dataset.preset === selectedStatusAgeColorPreset)
+          );
+        }
+      });
+      statusAgeColorPresetButtons.push(button);
+      statusAgeColorButtons.append(button);
+    }
+    const statusAgeColorHint = document.createElement("span");
+    statusAgeColorHint.className = "active-bonus-status-age-hint";
+    statusAgeColorHint.textContent =
+      "Esta preferencia también se hereda en los perfiles secundarios conectados por Bridge.";
+    statusAgeColorSetting.append(
+      statusAgeColorHeading,
+      statusAgeColorButtons,
+      statusAgeColorHint
+    );
+    bonusSettings.append(statusAgeColorSetting);
     const outageSettings = document.createElement("div");
     outageSettings.className = "platform-outage-settings";
     const outageHeading = document.createElement("span");
@@ -6767,6 +6817,7 @@
         copyBonus: copyBonusInput.checked,
         invertDepositButtons: invertDepositButtonsInput.checked,
         markUnreadAfterStatusUpdate: markUnreadInput.checked,
+        statusAgeColorPreset: selectedStatusAgeColorPreset,
         syncCajaBonuses: cajaBonusesInput.checked,
         syncCajaChips: cajaChipsInput.checked,
         mouseSideButtonsEnabled: mouseSideButtonsInput.checked,

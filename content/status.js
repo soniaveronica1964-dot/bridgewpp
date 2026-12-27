@@ -2,6 +2,16 @@
   const HOST_ID = "ganamos-status-replacer";
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
   const LATEST_STATUS_TIMESTAMP_KEY = "latestStatusUploadedAt";
+  const ACTIVE_BONUS_CONFIG_KEY = "activeBonusConfig";
+  const STATUS_RED_ALERT_INTERVAL_SECONDS_KEY = "statusRedAlertIntervalSeconds";
+  const MAX_STATUS_RED_ALERT_INTERVAL_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000);
+  const DEFAULT_STATUS_AGE_COLOR_PRESET = "1h";
+  const STATUS_AGE_COLOR_PRESETS = {
+    "30m": { orangeMinutes: 25, redMinutes: 35 },
+    "1h": { orangeMinutes: 55, redMinutes: 70 },
+    "2h": { orangeMinutes: 110, redMinutes: 130 },
+    off: null
+  };
   const STATUS_UPDATE_RECOVERY_KEY = "statusUpdateRecovery";
   const STATUS_UPDATE_RECOVERY_TTL_MS = 24 * 60 * 60_000;
   const STATUS_COUNT_PATTERN = /^Estado\s+(\d+)\s+de\s+(\d+)$/i;
@@ -24,6 +34,15 @@
   let statusTimestampInitialized = false;
   let statusListWasVisible = false;
   let statusTimer;
+  let statusAlertTimestamp = null;
+  let lastStatusAlertLevel = null;
+  let nextRedStatusAlertAt = null;
+  let statusRedAlertIntervalSeconds = 0;
+  let statusRedAlertSettingInitialized = false;
+  let statusAgeColorPreset = DEFAULT_STATUS_AGE_COLOR_PRESET;
+  let statusAgeColorPresetInitialized = false;
+  let statusAlertFrame = null;
+  let statusAlertAnimation = null;
 
   function getStatusImageFormat(bytes) {
     const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -242,9 +261,121 @@
     }
   }
 
+  function flashStatusAlert(color) {
+    const isOrange = color === "orange";
+    const edgeColor = isOrange ? "#ff9f43" : "#ff4d4f";
+    const glowColor = isOrange
+      ? "rgba(255, 159, 67, 0.75)"
+      : "rgba(255, 77, 79, 0.75)";
+
+    if (!statusAlertFrame) {
+      statusAlertFrame = document.createElement("div");
+      statusAlertFrame.id = "ganamos-status-alert-frame";
+      statusAlertFrame.setAttribute("aria-hidden", "true");
+      Object.assign(statusAlertFrame.style, {
+        position: "fixed",
+        inset: "0",
+        zIndex: "2147483647",
+        boxSizing: "border-box",
+        border: "8px solid transparent",
+        pointerEvents: "none"
+      });
+      document.documentElement.append(statusAlertFrame);
+    }
+
+    statusAlertAnimation?.cancel();
+    statusAlertAnimation = statusAlertFrame.animate([
+      { opacity: 0, borderColor: edgeColor, boxShadow: `inset 0 0 0 1px ${glowColor}` },
+      { opacity: 1, borderColor: edgeColor, boxShadow: `inset 0 0 0 1px ${glowColor}`, offset: 0.16 },
+      { opacity: 0, borderColor: edgeColor, boxShadow: `inset 0 0 0 1px ${glowColor}`, offset: 0.33 },
+      { opacity: 1, borderColor: edgeColor, boxShadow: `inset 0 0 0 1px ${glowColor}`, offset: 0.5 },
+      { opacity: 0, borderColor: edgeColor, boxShadow: `inset 0 0 0 1px ${glowColor}`, offset: 0.66 },
+      { opacity: 1, borderColor: edgeColor, boxShadow: `inset 0 0 0 1px ${glowColor}`, offset: 0.83 },
+      { opacity: 0, borderColor: edgeColor, boxShadow: `inset 0 0 0 1px ${glowColor}` }
+    ], {
+      duration: 1_800,
+      easing: "ease-in-out"
+    });
+    statusAlertAnimation.onfinish = () => {
+      statusAlertFrame?.remove();
+      statusAlertFrame = null;
+      statusAlertAnimation = null;
+    };
+  }
+
+  function updateStatusAlert(ageColor, timestamp) {
+    if (statusAlertTimestamp !== timestamp) {
+      statusAlertTimestamp = timestamp;
+      lastStatusAlertLevel = null;
+      nextRedStatusAlertAt = null;
+    }
+
+    if (!ageColor) {
+      lastStatusAlertLevel = null;
+      nextRedStatusAlertAt = null;
+      return;
+    }
+
+    if (ageColor === "orange" && lastStatusAlertLevel !== "orange") {
+      lastStatusAlertLevel = "orange";
+      flashStatusAlert("orange");
+      return;
+    }
+
+    if (ageColor === "red") {
+      const now = Date.now();
+      if (lastStatusAlertLevel !== "red") {
+        lastStatusAlertLevel = "red";
+        nextRedStatusAlertAt = statusRedAlertIntervalSeconds > 0
+          ? now + statusRedAlertIntervalSeconds * 1000
+          : null;
+        flashStatusAlert("red");
+      } else if (statusRedAlertIntervalSeconds > 0 &&
+        nextRedStatusAlertAt !== null && now >= nextRedStatusAlertAt) {
+        nextRedStatusAlertAt = now + statusRedAlertIntervalSeconds * 1000;
+        flashStatusAlert("red");
+      }
+    }
+  }
+
+  function applyStatusRedAlertIntervalSeconds(value) {
+    if (!Number.isSafeInteger(value) || value < 0 ||
+      value > MAX_STATUS_RED_ALERT_INTERVAL_SECONDS) {
+      console.error(
+        "[Ganamos balance extension] El intervalo de aviso rojo de Estados no es válido.",
+        value
+      );
+      return;
+    }
+
+    statusRedAlertIntervalSeconds = value;
+    statusRedAlertSettingInitialized = true;
+    nextRedStatusAlertAt = lastStatusAlertLevel === "red" && value > 0
+      ? Date.now() + value * 1000
+      : null;
+  }
+
+  function applyStatusAgeColorPreset(config) {
+    const preset = config?.statusAgeColorPreset ?? DEFAULT_STATUS_AGE_COLOR_PRESET;
+    if (!Object.prototype.hasOwnProperty.call(STATUS_AGE_COLOR_PRESETS, preset)) {
+      console.error(
+        "[Ganamos balance extension] El modo de color del temporizador de Estados no es válido.",
+        preset
+      );
+      statusAgeColorPreset = DEFAULT_STATUS_AGE_COLOR_PRESET;
+    } else {
+      statusAgeColorPreset = preset;
+    }
+    statusAgeColorPresetInitialized = true;
+    renderStatusTimer();
+  }
+
   function renderStatusTimer() {
     if (!latestStatusUploadedAt) {
       setStatusButtonAgeColor(null, null);
+      statusAlertTimestamp = null;
+      lastStatusAlertLevel = null;
+      nextRedStatusAlertAt = null;
       statusTimer?.remove();
       return;
     }
@@ -271,20 +402,24 @@
     if (!statusTimer.isConnected) document.documentElement.append(statusTimer);
     const elapsedMs = Math.max(0, Date.now() - latestStatusUploadedAt);
     const elapsedMinutes = elapsedMs / 60_000;
-    const ageColor = elapsedMinutes > 70
+    const ageThresholds = statusAgeColorPresetInitialized
+      ? STATUS_AGE_COLOR_PRESETS[statusAgeColorPreset]
+      : null;
+    const ageColor = ageThresholds && elapsedMinutes > ageThresholds.redMinutes
       ? "red"
-      : elapsedMinutes > 55
+      : ageThresholds && elapsedMinutes > ageThresholds.orangeMinutes
         ? "orange"
         : null;
+    updateStatusAlert(ageColor, latestStatusUploadedAt);
     setStatusButtonAgeColor(navigationButton, ageColor);
     const rect = navigationButton.getBoundingClientRect();
     statusTimer.textContent = formatStatusElapsedTime(elapsedMs);
     const width = Math.max(38, statusTimer.scrollWidth);
     statusTimer.style.left = `${rect.left + rect.width / 2 - width / 2}px`;
     statusTimer.style.top = `${Math.max(0, rect.top - 11)}px`;
-    statusTimer.style.color = elapsedMinutes > 70
+    statusTimer.style.color = ageColor === "red"
       ? "#ff4d4f"
-      : elapsedMinutes > 55
+      : ageColor === "orange"
         ? "#ff9f43"
         : "#ffffff";
     statusTimer.title = `Último estado: ${statusTimer.textContent}`;
@@ -2337,7 +2472,7 @@
   }
 
   const statusTimerObserver = new MutationObserver((mutations) => {
-    const timerSelector = "#ganamos-latest-status-timer";
+    const timerSelector = "#ganamos-latest-status-timer, #ganamos-status-alert-frame";
     const relevantMutation = mutations.some((mutation) => {
       const target = mutation.target instanceof Element
         ? mutation.target
@@ -2360,6 +2495,39 @@
   window.addEventListener("scroll", scheduleStatusPageVisibilityUpdate, true);
   document.addEventListener("visibilitychange", scheduleStatusPageVisibilityUpdate);
   window.setInterval(renderStatusTimer, 1000);
+  stateStorage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" ||
+      !Object.prototype.hasOwnProperty.call(changes, ACTIVE_BONUS_CONFIG_KEY)) return;
+    applyStatusAgeColorPreset(changes[ACTIVE_BONUS_CONFIG_KEY].newValue);
+  });
+  stateStorage.get(ACTIVE_BONUS_CONFIG_KEY)
+    .then((stored) => {
+      if (statusAgeColorPresetInitialized) return;
+      applyStatusAgeColorPreset(stored[ACTIVE_BONUS_CONFIG_KEY]);
+    })
+    .catch((error) => {
+      console.error(
+        "[Ganamos balance extension] No se pudo cargar el modo de color del temporizador de Estados.",
+        error
+      );
+      if (!statusAgeColorPresetInitialized) applyStatusAgeColorPreset(null);
+    });
+  stateStorage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" ||
+      !Object.prototype.hasOwnProperty.call(changes, STATUS_RED_ALERT_INTERVAL_SECONDS_KEY)) return;
+    applyStatusRedAlertIntervalSeconds(changes[STATUS_RED_ALERT_INTERVAL_SECONDS_KEY].newValue ?? 0);
+  });
+  stateStorage.get(STATUS_RED_ALERT_INTERVAL_SECONDS_KEY)
+    .then((stored) => {
+      if (statusRedAlertSettingInitialized) return;
+      applyStatusRedAlertIntervalSeconds(
+        stored[STATUS_RED_ALERT_INTERVAL_SECONDS_KEY] ?? 0
+      );
+    })
+    .catch((error) => console.error(
+      "[Ganamos balance extension] No se pudo cargar el intervalo de aviso rojo de Estados.",
+      error
+    ));
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local" ||
       !Object.prototype.hasOwnProperty.call(changes, LATEST_STATUS_TIMESTAMP_KEY)) return;

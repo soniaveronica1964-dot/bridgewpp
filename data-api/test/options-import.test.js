@@ -4,7 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const { validateAgentBalanceThresholds: validateStoredAgentBalanceThresholds } = require("../server");
+const {
+  validateAgentBalanceThresholds: validateStoredAgentBalanceThresholds,
+  validateStatusRedAlertIntervalSeconds: validateStoredStatusRedAlertIntervalSeconds
+} = require("../server");
 
 function createOptionsContext(storage, fetchImpl = fetch) {
   const elements = new Map();
@@ -266,6 +269,38 @@ test("agent balance alert thresholds load, save, and reject unordered values", a
   assert.match(elements.get("#status").textContent, /amarillo debe ser mayor/);
 });
 
+test("red status reminder interval loads, saves zero, and rejects invalid values", async () => {
+  const defaults = createOptionsContext({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(defaults.elements.get("#statusRedAlertIntervalSeconds").value, "0");
+
+  const { context, elements, handlers } = createOptionsContext({
+    statusRedAlertIntervalSeconds: 30
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(elements.get("#statusRedAlertIntervalSeconds").value, "30");
+
+  elements.get("#role").value = "standalone";
+  elements.get("#ganamosUserId").value = "38175478";
+  elements.get("#ganamosSuffix").value = "f";
+  elements.get("#multiPanelSuffix").value = "y";
+  elements.get("#defaultWithdrawalLimit").value = "150000";
+  elements.get("#statusRedAlertIntervalSeconds").value = "0";
+  await handlers.get("#settings:submit")({ preventDefault() {} });
+  assert.equal(
+    vm.runInContext("mockStorage.statusRedAlertIntervalSeconds", context),
+    0
+  );
+
+  elements.get("#statusRedAlertIntervalSeconds").value = "1.5";
+  await handlers.get("#settings:submit")({ preventDefault() {} });
+  assert.match(elements.get("#status").textContent, /entero de segundos/);
+  assert.equal(
+    vm.runInContext("mockStorage.statusRedAlertIntervalSeconds", context),
+    0
+  );
+});
+
 test("profile API threshold validation allows disabled thresholds and rejects invalid ordering", () => {
   assert.equal(validateStoredAgentBalanceThresholds({
     ganamos: { yellow: 0, orange: 0, red: 0 },
@@ -279,6 +314,13 @@ test("profile API threshold validation allows disabled thresholds and rejects in
     ganamos: { yellow: 100, orange: 50, red: 10 },
     multipanel: { yellow: 300, orange: 200, red: "100" }
   }), false);
+});
+
+test("profile API validates red status reminder intervals", () => {
+  assert.equal(validateStoredStatusRedAlertIntervalSeconds(0), true);
+  assert.equal(validateStoredStatusRedAlertIntervalSeconds(300), true);
+  assert.equal(validateStoredStatusRedAlertIntervalSeconds(-1), false);
+  assert.equal(validateStoredStatusRedAlertIntervalSeconds(1.5), false);
 });
 
 test("saving the single Caja connection migrates the previously selected environment", async () => {

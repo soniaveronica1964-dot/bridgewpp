@@ -692,6 +692,16 @@
             </div>
             <div class="field-grid balance-limit-grid">
               <div>
+              <div>
+                <h3 class="subsection-title">Aviso del temporizador de Estados</h3>
+                <label for="statusRedAlertIntervalSeconds">Repetir aviso rojo cada (segundos)</label>
+                <input id="statusRedAlertIntervalSeconds" type="number" min="0"
+                  max="9007199254740" step="1" inputmode="numeric" value="0" required>
+                <p class="hint">
+                  0 desactiva los recordatorios: solo se muestra el destello inicial al pasar a rojo.
+                </p>
+              </div>
+              <div>
                 <label for="defaultWithdrawalLimit">Monto máximo de retiro predeterminado</label>
                 <input id="defaultWithdrawalLimit" name="defaultWithdrawalLimit" type="number"
                   min="0" step="0.01" inputmode="decimal" required>

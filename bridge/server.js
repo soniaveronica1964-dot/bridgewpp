@@ -290,6 +290,8 @@ function validateActiveBonusConfig(config) {
     typeof config.activeAdvertising !== "boolean") return false;
   if (config.markUnreadAfterStatusUpdate !== undefined &&
     typeof config.markUnreadAfterStatusUpdate !== "boolean") return false;
+  if (config.statusAgeColorPreset !== undefined &&
+    !["30m", "1h", "2h", "off"].includes(config.statusAgeColorPreset)) return false;
   if (config.mouseSideButtonsEnabled !== undefined &&
     typeof config.mouseSideButtonsEnabled !== "boolean") return false;
   const isPercent = (value) => typeof value === "number" &&
