@@ -15,6 +15,8 @@
   const PENDING_ACCUMULATED_BONUS_REVIEW_DELAY_MS = 2 * 60_000;
   const ACTIVE_BONUS_CONFIG_KEY = "activeBonusConfig";
   const PLATFORM_OUTAGE_CONFIG_KEY = "platformOutageConfig";
+  const ENABLED_PLATFORMS_KEY = "enabledPlatforms";
+  const SUPPORTED_PLATFORMS = ["ganamos", "multipanel"];
   const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
   const AGENT_BALANCE_SOURCE_POLICY_KEY = "agentBalanceSourcePolicy";
   const SPORT_BETS_DISABLED_USERS_KEY = "sportBetsDisabledUsers";
@@ -92,6 +94,8 @@
   let agentBalanceContactKey = null;
   let platformSuffixes = { ganamos: "f", multipanel: "y" };
   let legacyPlatformSuffixes = { ganamos: ["n", "t"], multipanel: ["z", "w", "p", "b"] };
+  let enabledPlatforms = { ganamos: true, multipanel: true };
+  let enabledPlatformsValid = true;
   let platformOutageConfig = { ganamos: false, multipanel: false };
   let agentBalanceThresholds = {
     ganamos: { yellow: 0, orange: 0, red: 0 },
@@ -164,6 +168,98 @@
   const agentBalanceToastErrors = {};
   const withdrawalChecksInProgress = new WeakSet();
 
+  function validateEnabledPlatforms(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).some((platform) => !SUPPORTED_PLATFORMS.includes(platform)) ||
+      typeof value.ganamos !== "boolean" ||
+      typeof value.multipanel !== "boolean" ||
+      (!value.ganamos && !value.multipanel)) {
+      throw new Error("La configuración de plataformas habilitadas no es válida.");
+    }
+    return { ganamos: value.ganamos, multipanel: value.multipanel };
+  }
+
+  function getEnabledPlatformIds() {
+    return enabledPlatformsValid
+      ? SUPPORTED_PLATFORMS.filter((platform) => enabledPlatforms[platform])
+      : [];
+  }
+
+  function isPlatformEnabled(platform) {
+    return enabledPlatformsValid && enabledPlatforms[platform] === true;
+  }
+
+  function updateAgentBalancePlatformVisibility(host) {
+    for (const row of host?.shadowRoot?.querySelectorAll(
+      ".agent-balance-row, .agent-balance-remote-platform"
+    ) || []) {
+      const platform = row.querySelector("[data-platform]")?.dataset.platform;
+      if (SUPPORTED_PLATFORMS.includes(platform)) {
+        row.style.display = isPlatformEnabled(platform) ? "" : "none";
+      }
+    }
+  }
+
+  function applyEnabledPlatforms(value) {
+    let next;
+    try {
+      next = value == null
+        ? { ganamos: true, multipanel: true }
+        : validateEnabledPlatforms(value);
+    } catch (error) {
+      enabledPlatforms = { ganamos: false, multipanel: false };
+      enabledPlatformsValid = false;
+      console.error(
+        "[Ganamos balance extension] No se pudo aplicar la disponibilidad de plataformas.",
+        error
+      );
+    }
+    if (next) {
+      enabledPlatforms = next;
+      enabledPlatformsValid = true;
+    }
+
+    const agentBalanceHost = document.getElementById(AGENT_BALANCE_HOST_ID);
+    updateAgentBalancePlatformVisibility(agentBalanceHost);
+
+    for (const platform of SUPPORTED_PLATFORMS) {
+      if (!enabledPlatforms[platform]) {
+        delete agentBalanceErrors[platform];
+        clearAgentBalanceErrorToast(platform);
+      }
+    }
+    if (agentBalanceHost) updateAgentBalanceErrors(agentBalanceHost);
+    const contactHost = document.getElementById(HOST_ID);
+    if (contactHost) {
+      contactHost.shadowRoot?.querySelector(".dialog-root")?.replaceChildren();
+      contactHost.remove();
+      activeAccountsKey = null;
+      scheduleUpdate();
+    }
+    if (topUserBalancesPanel) {
+      renderTopUserBalances();
+      void refreshTopUserBalances();
+    }
+    if (pendingWithdrawalsLoaded) {
+      renderPendingWithdrawals();
+      void refreshPendingWithdrawalBalances();
+    }
+    const bonusHost = document.getElementById(ACTIVE_BONUS_HOST_ID);
+    if (bonusHost) {
+      bonusHost.shadowRoot?.querySelector(".active-bonus-dialog-root")?.replaceChildren();
+      renderPlatformOutageConfig(bonusHost);
+    }
+    if (agentBalanceHost) {
+      for (const platform of getEnabledPlatformIds()) {
+        if (platform === "ganamos") {
+          void refreshAgentBalance(agentBalanceHost, { force: true });
+        } else {
+          void refreshMultiPanelAgentBalance(agentBalanceHost, { force: true });
+        }
+      }
+    }
+  }
+
   function registerModalEscapeHandler(modal, onEscape) {
     modal.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
@@ -228,21 +324,26 @@
     "ganamosLegacySuffixes",
     "multiPanelSuffix",
     "multiPanelLegacySuffixes",
+    ENABLED_PLATFORMS_KEY,
     ACTIVE_BONUS_CONFIG_KEY,
     DEFAULT_WITHDRAWAL_LIMIT_KEY,
     AGENT_BALANCE_THRESHOLDS_KEY,
     "bridgeRole"
   ])
-    .then(({
-      ganamosSuffix,
-      ganamosLegacySuffixes,
-      multiPanelSuffix,
-      multiPanelLegacySuffixes,
-      activeBonusConfig,
-      defaultWithdrawalLimit: storedDefaultWithdrawalLimit,
-      [AGENT_BALANCE_THRESHOLDS_KEY]: storedAgentBalanceThresholds,
-      bridgeRole
-    }) => {
+    .then((stored) => {
+      const {
+        ganamosSuffix,
+        ganamosLegacySuffixes,
+        multiPanelSuffix,
+        multiPanelLegacySuffixes,
+        activeBonusConfig,
+        defaultWithdrawalLimit: storedDefaultWithdrawalLimit,
+        [AGENT_BALANCE_THRESHOLDS_KEY]: storedAgentBalanceThresholds,
+        bridgeRole
+      } = stored;
+      applyEnabledPlatforms(Object.hasOwn(stored, ENABLED_PLATFORMS_KEY)
+        ? stored[ENABLED_PLATFORMS_KEY]
+        : null);
       defaultWithdrawalLimit = Number.isFinite(storedDefaultWithdrawalLimit) && storedDefaultWithdrawalLimit >= 0
         ? storedDefaultWithdrawalLimit
         : DEFAULT_WITHDRAWAL_LIMIT;
@@ -277,6 +378,9 @@
     .catch((error) => console.error("[Ganamos balance extension] No se pudieron cargar los sufijos de plataformas.", error));
 
   stateStorage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes[ENABLED_PLATFORMS_KEY]) {
+      applyEnabledPlatforms(changes[ENABLED_PLATFORMS_KEY].newValue);
+    }
     if (areaName === "local" && changes[DEFAULT_WITHDRAWAL_LIMIT_KEY]) {
       const nextDefault = changes[DEFAULT_WITHDRAWAL_LIMIT_KEY].newValue;
       defaultWithdrawalLimit = Number.isFinite(nextDefault) && nextDefault >= 0
@@ -1081,6 +1185,7 @@
       ? "multipanel"
       : "ganamos";
     const accounts = [firstPlatform, firstPlatform === "ganamos" ? "multipanel" : "ganamos"]
+      .filter((platform) => isPlatformEnabled(platform))
       .flatMap((platform) => usernames[platform]
         ? [{ platform, username: usernames[platform] }]
         : []);
@@ -1422,7 +1527,7 @@
 
   function getRelatedContactAccounts(contact) {
     const parsed = findPlatformUsernames(contact);
-    const accounts = ["ganamos", "multipanel"].flatMap((platform) => {
+    const accounts = getEnabledPlatformIds().flatMap((platform) => {
       const username = parsed[platform] || parsed.legacy[platform]?.username;
       return username && username.length <= 128
         ? [{ platform, username: username.toLowerCase() }]
@@ -1446,7 +1551,7 @@
             legacyPlatformSuffixes.multipanel.includes(suffix)
           ? "multipanel"
           : null;
-      if (platform) {
+      if (platform && isPlatformEnabled(platform)) {
         return [{
           platform,
           username: `${match[1]}${suffix}${match[3]}`.toLowerCase()
@@ -1676,7 +1781,20 @@
     const save = async () => {
       const stored = await stateStorage.get(CONTACT_VISUAL_TAGS_KEY);
       const nextTags = normalizeContactVisualTags(stored[CONTACT_VISUAL_TAGS_KEY]);
-      for (const identity of identities) {
+      const usernames = new Set(identities
+        .filter((identity) => identity.startsWith("account:"))
+        .map((identity) => identity.slice("account:".length)));
+      const identitiesToUpdate = new Set(identities);
+      if (!enabled && usernames.size) {
+        for (const identity of Object.keys(nextTags)) {
+          if (identity.startsWith("accounts:") &&
+            identity.slice("accounts:".length).split("|").some((username) =>
+              usernames.has(username))) {
+            identitiesToUpdate.add(identity);
+          }
+        }
+      }
+      for (const identity of identitiesToUpdate) {
         const contactTags = { ...(nextTags[identity] || {}) };
         if (enabled) contactTags[tag] = true;
         else delete contactTags[tag];
@@ -1988,7 +2106,7 @@
   function getSidebarBlockedSettingKeys(row) {
     return Object.entries(getSidebarPlatformUsernames(row))
       .filter(([platform, username]) =>
-        ["ganamos", "multipanel"].includes(platform) && username)
+        isPlatformEnabled(platform) && username)
       .map(([platform, username]) => getUserAccountSettingKey(
         "userBlocked",
         { platform, username: username.toLowerCase() }
@@ -1998,7 +2116,7 @@
   function getSidebarBonusDisabledSettingKeys(row) {
     return Object.entries(getSidebarPlatformUsernames(row))
       .filter(([platform, username]) =>
-        ["ganamos", "multipanel"].includes(platform) && username)
+        isPlatformEnabled(platform) && username)
       .map(([platform, username]) => getUserAccountSettingKey(
         "userBonusDisabled",
         { platform, username: username.toLowerCase() }
@@ -3161,13 +3279,14 @@
       : /^[+\d\s().-]+$/.test(title)
         ? ""
         : getContactVisualTagIdentities(null, null, title)[0];
-    const displayUsernames = [
-      usernames.ganamos,
-      usernames.multipanel
-    ].filter(Boolean);
+    const displayUsernames = getEnabledPlatformIds()
+      .map((platform) => usernames[platform])
+      .filter(Boolean);
     return {
       identity,
-      name: displayUsernames.join("/") || title || identity,
+      name: displayUsernames.join("/") ||
+        (/^\+?\d[\d\s().-]*$/.test(title) ? title : identity) ||
+        identity,
       accounts: {
         ganamos: usernames.ganamos || "",
         multipanel: usernames.multipanel || ""
@@ -3189,7 +3308,7 @@
       multipanel: host.dataset.multipanelUsername || ""
     };
     const balances = { ...contact.balances };
-    for (const platform of ["ganamos", "multipanel"]) {
+    for (const platform of getEnabledPlatformIds()) {
       if (!contact.accounts[platform] ||
         hostUsernames[platform].toLowerCase() !== contact.accounts[platform].toLowerCase()) continue;
       const state = host.balanceStates?.[platform];
@@ -3209,7 +3328,7 @@
     let changed = false;
     try {
       await Promise.all(pendingWithdrawals.flatMap((withdrawal) =>
-        ["ganamos", "multipanel"]
+        getEnabledPlatformIds()
           .filter((platform) =>
             Boolean(withdrawal.accounts[platform]) && !platformOutageConfig[platform])
           .map(async (platform) => {
@@ -3224,11 +3343,13 @@
               }
               const amount = parseBalance(response.balance);
               if (amount === null) throw new Error("La plataforma devolvió un saldo no válido.");
+              if (!isPlatformEnabled(platform)) return;
               const current = pendingWithdrawals.find(({ id }) => id === withdrawal.id);
               if (!current) return;
               current.balances[platform] = { amount, checked: true };
               changed = true;
             } catch (error) {
+              if (!isPlatformEnabled(platform)) return;
               console.error(
                 `[Ganamos balance extension] No se pudo actualizar el saldo pendiente de ${username}.`,
                 error
@@ -3253,7 +3374,7 @@
   }
 
   function getPendingWithdrawalBalanceLines(withdrawal) {
-    const accounts = ["ganamos", "multipanel"]
+    const accounts = getEnabledPlatformIds()
       .map((platform) => ({
         platform,
         username: withdrawal.accounts?.[platform],
@@ -3285,7 +3406,7 @@
   }
 
   function getPendingWithdrawalUsername(withdrawal) {
-    const usernames = ["ganamos", "multipanel"]
+    const usernames = getEnabledPlatformIds()
       .map((platform) => withdrawal.accounts?.[platform]?.trim())
       .filter(Boolean);
     return usernames.length ? usernames.join(" / ") : withdrawal.name;
@@ -3568,7 +3689,7 @@
     for (const [platform, label] of [
       ["ganamos", "Ganamos"],
       ["multipanel", "MultiPanel"]
-    ]) {
+    ].filter(([platform]) => isPlatformEnabled(platform))) {
       const section = document.createElement("section");
       section.className = `top-user-balances-platform top-user-balances-${platform}`;
       const title = document.createElement("h3");
@@ -4094,8 +4215,41 @@
     panel.setAttribute("aria-label", "Todos los movimientos");
     const header = document.createElement("header");
     header.className = "global-movements-header";
+    const headerHeading = document.createElement("div");
+    headerHeading.className = "global-movements-heading";
     const title = document.createElement("h2");
     title.textContent = "Últimos movimientos";
+    const headerActions = document.createElement("div");
+    headerActions.className = "global-movements-actions";
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "global-movements-refresh";
+    refresh.title = "Recargar movimientos";
+    refresh.setAttribute("aria-label", refresh.title);
+    const refreshIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    refreshIcon.setAttribute("viewBox", "0 0 24 24");
+    refreshIcon.setAttribute("aria-hidden", "true");
+    const refreshIconPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    refreshIconPath.setAttribute("d", "M20 7v5h-5M4 17v-5h5m11 0a8 8 0 0 0-14.9-4M4 12a8 8 0 0 0 14.9 4");
+    refreshIcon.append(refreshIconPath);
+    const refreshLabel = document.createElement("span");
+    refreshLabel.textContent = "Recargar";
+    refresh.append(refreshIcon, refreshLabel);
+    const amountFilterTrigger = document.createElement("button");
+    amountFilterTrigger.type = "button";
+    amountFilterTrigger.className = "global-movements-filter-trigger";
+    amountFilterTrigger.title = "Filtrar por monto";
+    amountFilterTrigger.setAttribute("aria-label", amountFilterTrigger.title);
+    amountFilterTrigger.setAttribute("aria-pressed", "false");
+    const filterIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    filterIcon.setAttribute("viewBox", "0 0 24 24");
+    filterIcon.setAttribute("aria-hidden", "true");
+    const filterIconPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    filterIconPath.setAttribute("d", "M4 5h16l-6.5 7.2v5.3l-3 1.5v-6.8L4 5z");
+    filterIcon.append(filterIconPath);
+    const filterLabel = document.createElement("span");
+    filterLabel.textContent = "Monto";
+    amountFilterTrigger.append(filterIcon, filterLabel);
     const close = document.createElement("button");
     close.type = "button";
     close.className = "global-movements-close";
@@ -4115,11 +4269,58 @@
     retry.textContent = "Reintentar";
     retry.hidden = true;
 
+    const amountFilter = document.createElement("form");
+    amountFilter.className = "global-movements-filter";
+    amountFilter.hidden = true;
+    amountFilter.setAttribute("role", "dialog");
+    amountFilter.setAttribute("aria-label", "Filtrar movimientos por monto");
+    const amountFilterHeader = document.createElement("div");
+    amountFilterHeader.className = "global-movements-filter-header";
+    const amountFilterTitle = document.createElement("strong");
+    amountFilterTitle.textContent = "Filtrar por monto";
+    const closeAmountFilter = document.createElement("button");
+    closeAmountFilter.type = "button";
+    closeAmountFilter.className = "global-movements-filter-close";
+    closeAmountFilter.textContent = "×";
+    closeAmountFilter.title = "Cerrar filtro";
+    closeAmountFilter.setAttribute("aria-label", closeAmountFilter.title);
+    amountFilterHeader.append(amountFilterTitle, closeAmountFilter);
+    const amountLabel = document.createElement("label");
+    amountLabel.textContent = "Monto";
+    const amountInput = document.createElement("input");
+    configureNumericInput(amountInput);
+    amountInput.setAttribute("aria-label", "Monto para filtrar movimientos");
+    amountInput.placeholder = "5.000";
+    amountInput.autocomplete = "off";
+    const amountInputWrap = document.createElement("div");
+    amountInputWrap.className = "global-movements-amount-input";
+    const currencyPrefix = document.createElement("span");
+    currencyPrefix.textContent = "$";
+    currencyPrefix.setAttribute("aria-hidden", "true");
+    amountInputWrap.append(currencyPrefix, amountInput);
+    amountLabel.append(amountInputWrap);
+    const amountFilterStatus = document.createElement("p");
+    amountFilterStatus.className = "global-movements-filter-status";
+    amountFilterStatus.setAttribute("role", "alert");
+    const amountFilterActions = document.createElement("div");
+    amountFilterActions.className = "global-movements-filter-actions";
+    const applyAmountFilter = document.createElement("button");
+    applyAmountFilter.type = "submit";
+    applyAmountFilter.textContent = "Aplicar filtro";
+    const clearAmountFilter = document.createElement("button");
+    clearAmountFilter.type = "button";
+    clearAmountFilter.textContent = "Quitar";
+    clearAmountFilter.disabled = true;
+    amountFilterActions.append(applyAmountFilter, clearAmountFilter);
+    amountFilter.append(amountFilterHeader, amountLabel, amountFilterStatus, amountFilterActions);
+
     const pageSize = 20;
     let cursor = null;
     let hasMore = true;
     let loading = false;
     let loadedOnce = false;
+    let amountFilterValue = null;
+    clearAmountFilter.disabled = amountFilterValue === null;
     const formatDate = new Intl.DateTimeFormat("es-AR", {
       dateStyle: "short",
       timeStyle: "short"
@@ -4206,35 +4407,63 @@
       item.append(heading, details);
       return item;
     };
+    const movementMatchesAmount = (movement) => {
+      if (amountFilterValue === null) return true;
+      const target = Math.round(amountFilterValue * 100);
+      const getAmount = value => value == null || value === "" ? NaN : Number(value);
+      const candidates = [getAmount(movement.amount)];
+      if (movement.operation === "deposit") {
+        const transactionAmount = getAmount(movement.transactionAmount);
+        const bonusAmount = getAmount(movement.bonusAmount);
+        if (Number.isFinite(transactionAmount)) {
+          candidates.push(transactionAmount);
+          if (Number.isFinite(bonusAmount)) candidates.push(transactionAmount + bonusAmount);
+        }
+      }
+      return candidates.some((candidate) =>
+        Number.isFinite(candidate) && Math.round(candidate * 100) === target);
+    };
 
     const loadNextPage = async () => {
       if (loading || !hasMore) return;
       loading = true;
       retry.hidden = true;
+      refresh.disabled = true;
+      amountFilterTrigger.disabled = true;
+      applyAmountFilter.disabled = true;
+      clearAmountFilter.disabled = true;
       status.textContent = "Cargando movimientos…";
       try {
-        const filters = { limit: pageSize };
-        if (cursor) {
-          if (cursor.timestamp === null) filters.beforeNull = true;
-          else filters.before = cursor.timestamp;
-          filters.beforeKey = cursor.recordKey;
-        }
-        const page = await stateStorage.getMovements(filters);
-        for (const movement of page) list.append(createMovementItem(movement));
-        const lastMovement = page[page.length - 1];
-        if (lastMovement && (lastMovement.timestamp == null ||
-          Number.isSafeInteger(Number(lastMovement.timestamp))) &&
-          typeof lastMovement.recordKey === "string") {
-          cursor = {
-            timestamp: lastMovement.timestamp == null ? null : Number(lastMovement.timestamp),
-            recordKey: lastMovement.recordKey
-          };
-        }
-        hasMore = page.length === pageSize && Boolean(cursor);
+        const initialCount = list.childElementCount;
+        do {
+          const filters = { limit: pageSize };
+          if (cursor) {
+            if (cursor.timestamp === null) filters.beforeNull = true;
+            else filters.before = cursor.timestamp;
+            filters.beforeKey = cursor.recordKey;
+          }
+          const page = await stateStorage.getMovements(filters);
+          for (const movement of page) {
+            if (movementMatchesAmount(movement)) list.append(createMovementItem(movement));
+          }
+          const lastMovement = page[page.length - 1];
+          if (lastMovement && (lastMovement.timestamp == null ||
+            Number.isSafeInteger(Number(lastMovement.timestamp))) &&
+            typeof lastMovement.recordKey === "string") {
+            cursor = {
+              timestamp: lastMovement.timestamp == null ? null : Number(lastMovement.timestamp),
+              recordKey: lastMovement.recordKey
+            };
+          } else cursor = null;
+          hasMore = page.length === pageSize && Boolean(cursor);
+        } while (amountFilterValue !== null && hasMore &&
+          list.childElementCount - initialCount < pageSize);
         loadedOnce = true;
         status.textContent = list.childElementCount
           ? hasMore ? "Desplazate hacia abajo para cargar más." : "No hay más movimientos."
-          : "No hay movimientos registrados.";
+          : amountFilterValue === null
+            ? "No hay movimientos registrados."
+            : `No hay movimientos que coincidan con $${formatBalance(amountFilterValue)}.`;
       } catch (error) {
         console.error("[Ganamos balance extension] No se pudieron cargar los movimientos globales.", error);
         status.textContent = cursor &&
@@ -4244,14 +4473,81 @@
         retry.hidden = false;
       } finally {
         loading = false;
+        refresh.disabled = false;
+        amountFilterTrigger.disabled = false;
+        applyAmountFilter.disabled = false;
+        clearAmountFilter.disabled = amountFilterValue === null;
       }
     };
 
+    const resetAndLoadMovements = () => {
+      if (loading) return;
+      cursor = null;
+      hasMore = true;
+      loadedOnce = true;
+      list.replaceChildren();
+      void loadNextPage();
+    };
     const closePanel = () => {
       panel.hidden = true;
       trigger.setAttribute("aria-expanded", "false");
     };
     close.addEventListener("click", closePanel);
+    refresh.addEventListener("click", resetAndLoadMovements);
+    amountFilterTrigger.addEventListener("click", () => {
+      amountFilter.hidden = !amountFilter.hidden;
+      amountFilterStatus.textContent = "";
+      amountInput.value = amountFilterValue === null ? "" : formatBalance(amountFilterValue);
+      if (!amountFilter.hidden) amountInput.focus();
+    });
+    panel.addEventListener("click", (event) => {
+      if (!amountFilter.hidden && !amountFilter.contains(event.target) &&
+        !amountFilterTrigger.contains(event.target)) {
+        amountFilter.hidden = true;
+      }
+    });
+    closeAmountFilter.addEventListener("click", () => {
+      amountFilter.hidden = true;
+      amountFilterStatus.textContent = "";
+      amountFilterTrigger.focus();
+    });
+    amountFilter.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      amountFilter.hidden = true;
+      amountFilterStatus.textContent = "";
+      amountFilterTrigger.focus();
+    });
+    amountFilterTrigger.setAttribute(
+      "aria-controls",
+      "bridgewpp-global-movements-amount-filter"
+    );
+    amountFilter.id = "bridgewpp-global-movements-amount-filter";
+    amountFilter.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const value = numericInputValue(amountInput);
+      if (value === null) {
+        amountFilterStatus.textContent = "Ingresá un monto válido.";
+        amountInput.focus();
+        return;
+      }
+      amountFilterValue = value;
+      amountFilter.hidden = true;
+      amountFilterStatus.textContent = "";
+      amountFilterTrigger.title = `Filtrar por monto: $${formatBalance(value)}`;
+      amountFilterTrigger.setAttribute("aria-label", amountFilterTrigger.title);
+      amountFilterTrigger.setAttribute("aria-pressed", "true");
+      resetAndLoadMovements();
+    });
+    clearAmountFilter.addEventListener("click", () => {
+      amountFilterValue = null;
+      amountInput.value = "";
+      amountFilter.hidden = true;
+      amountFilterStatus.textContent = "";
+      amountFilterTrigger.title = "Filtrar por monto";
+      amountFilterTrigger.setAttribute("aria-label", amountFilterTrigger.title);
+      amountFilterTrigger.setAttribute("aria-pressed", "false");
+      resetAndLoadMovements();
+    });
     retry.addEventListener("click", () => void loadNextPage());
     list.addEventListener("scroll", () => {
       if (panel.hidden || list.scrollHeight - list.scrollTop - list.clientHeight > 120) return;
@@ -4265,8 +4561,10 @@
       if (!panel.hidden && !loadedOnce) void loadNextPage();
       if (!panel.hidden) updateGlobalMovementsPosition();
     });
-    header.append(title, close);
-    panel.append(header, list, status, retry);
+    headerHeading.append(title, close);
+    headerActions.append(refresh, amountFilterTrigger);
+    header.append(headerHeading, headerActions);
+    panel.append(header, amountFilter, list, status, retry);
     shadow.append(stylesheet, trigger, panel);
     document.documentElement.append(host);
     globalMovementsControl = { host, panel, trigger };
@@ -4288,7 +4586,7 @@
   async function refreshTopUserBalances() {
     if (topUserBalancesRefreshInProgress) return;
     topUserBalancesRefreshInProgress = true;
-    const platforms = ["ganamos", "multipanel"];
+    const platforms = getEnabledPlatformIds();
     topUserBalancesData = {
       ganamos: [],
       multipanel: [],
@@ -4328,6 +4626,7 @@
           if (!Array.isArray(response.users)) {
             throw new Error("La respuesta de la plataforma no contiene usuarios válidos.");
           }
+          if (!isPlatformEnabled(platform)) return;
           if (platformOutageConfig[platform]) {
             topUserBalancesData[platform] = [];
             delete topUserBalancesData.errors[platform];
@@ -4351,6 +4650,7 @@
           };
           renderTopUserBalances();
         } catch (error) {
+          if (!isPlatformEnabled(platform)) return;
           if (platformOutageConfig[platform]) {
             topUserBalancesData[platform] = [];
             delete topUserBalancesData.errors[platform];
@@ -5808,16 +6108,20 @@
   function renderPlatformOutageConfig(host) {
     const label = host.shadowRoot?.querySelector(".platform-outage-label");
     if (label) {
-      label.textContent = platformOutageConfig.ganamos && platformOutageConfig.multipanel
+      const activePlatforms = getEnabledPlatformIds();
+      const unavailable = activePlatforms.filter((platform) =>
+        platformOutageConfig[platform]);
+      label.textContent = unavailable.length === activePlatforms.length &&
+        activePlatforms.length > 1
         ? "Ambas\nCaídas"
-        : platformOutageConfig.ganamos
-          ? "Ganamos\nCaído"
-          : platformOutageConfig.multipanel
-            ? "MultiPanel\nCaído"
-            : "";
+        : unavailable.length
+          ? `${unavailable[0] === "ganamos" ? "Ganamos" : "MultiPanel"}\nCaído`
+          : "";
     }
     for (const button of host.shadowRoot?.querySelectorAll(".platform-outage-toggle") || []) {
-      const down = platformOutageConfig[button.dataset.platform];
+      const platform = button.dataset.platform;
+      button.style.display = isPlatformEnabled(platform) ? "" : "none";
+      const down = isPlatformEnabled(platform) && platformOutageConfig[platform];
       button.setAttribute("aria-pressed", String(down));
     }
   }
@@ -5846,7 +6150,7 @@
       throw new Error("La configuración de umbrales de balance no es válida.");
     }
     const normalized = {};
-    for (const platform of ["ganamos", "multipanel"]) {
+    for (const platform of getEnabledPlatformIds()) {
       const values = config[platform];
       if (!values || typeof values !== "object" || Array.isArray(values) ||
         Object.keys(values).some((level) => !["yellow", "orange", "red"].includes(level)) ||
@@ -5893,7 +6197,7 @@
   function renderAgentBalanceThresholds() {
     const host = document.getElementById(AGENT_BALANCE_HOST_ID);
     if (!host?.shadowRoot) return;
-    for (const platform of ["ganamos", "multipanel"]) {
+    for (const platform of getEnabledPlatformIds()) {
       const amount = host.shadowRoot.querySelector(
         `.agent-balance-amount[data-platform="${platform}"]`
       );
@@ -6048,10 +6352,16 @@
     const percentLabel = host.shadowRoot?.querySelector(".active-bonus-percent-label");
     const label = host.shadowRoot?.querySelector(".active-bonus-type-label");
     if (!button || !percentLabel || !label) return;
-    const enabled = Boolean(config?.enabled && config.type !== "none");
+    const enabled = Boolean(config?.enabled && config.type !== "none" &&
+      (config.type !== "specific" || isPlatformEnabled(config.platform)) &&
+      (config.type !== "double" ||
+        getEnabledPlatformIds().some((platform) => isConfiguredPercent(config[platform]))));
     const bonusPercentages = {
       simple: `${config?.percent}%`,
-      double: `${config?.ganamos}/${config?.multipanel}%`,
+      double: getEnabledPlatformIds()
+        .map((platform) => config?.[platform])
+        .filter(isConfiguredPercent)
+        .join("/") + "%",
       specific: `${config?.percent}%`,
       special: `${config?.underThreshold}/${config?.overThreshold}%`,
       mysterious: "?%"
@@ -6112,7 +6422,8 @@
       depositButton.setAttribute("aria-label", depositButton.title);
     }
     if (!bypassButton) return;
-    const hasPlatformUsers = Boolean(accountHost?.dataset.username || accountHost?.dataset.multipanelUsername);
+    const hasPlatformUsers = getEnabledPlatformIds().some((platform) =>
+      Boolean(accountHost?.dataset[platform === "ganamos" ? "username" : "multipanelUsername"]));
     bypassButton.hidden = bonusDisabled || !bonusEnabled || !hasPlatformUsers;
   }
 
@@ -6145,7 +6456,7 @@
     const accounts = [
       ["ganamos", host.dataset.username],
       ["multipanel", host.dataset.multipanelUsername]
-    ].filter(([, username]) => username);
+    ].filter(([platform, username]) => isPlatformEnabled(platform) && username);
     try {
       const accumulatedBonuses = await Promise.all(accounts.map(async ([platform, username]) => ({
         platform,
@@ -6155,6 +6466,7 @@
       if (host.dataset.accounts !== accountsKey ||
         host.dataset.accumulatesBonuses !== "true") return;
       for (const { platform, amount } of accumulatedBonuses) {
+        if (!isPlatformEnabled(platform)) continue;
         if (amount <= 0) continue;
         const line = document.createElement("span");
         line.textContent =
@@ -6171,7 +6483,8 @@
     const accountHost = document.getElementById(HOST_ID);
     const advertisingButton = accountHost?.shadowRoot?.querySelector(".deposit-advertising-button");
     if (!advertisingButton) return;
-    const hasPlatformUsers = Boolean(accountHost?.dataset.username || accountHost?.dataset.multipanelUsername);
+    const hasPlatformUsers = getEnabledPlatformIds().some((platform) =>
+      Boolean(accountHost?.dataset[platform === "ganamos" ? "username" : "multipanelUsername"]));
     advertisingButton.hidden = !advertisingEnabled || !hasPlatformUsers;
     advertisingButton.title = "Depositar con bono de publicidad";
     advertisingButton.setAttribute("aria-label", advertisingButton.title);
@@ -6204,6 +6517,7 @@
       console.error("[Ganamos balance extension] No se pudieron cargar los interruptores de sincronización con Caja.", error);
     }
     applyPlatformOutageConfig(savedOutageConfig);
+    const activePlatformIds = getEnabledPlatformIds();
 
     const root = host.shadowRoot?.querySelector(".active-bonus-dialog-root");
     if (!root) return;
@@ -6288,15 +6602,25 @@
       ["mysterious", "Misterioso"]
     ];
     let selectedBonusType = savedConfig?.type || "simple";
-    for (const [value, label] of bonusTypes) {
+    let preserveDisabledSpecificPlatform = selectedBonusType === "specific" &&
+      !isPlatformEnabled(savedConfig?.platform);
+    for (const [value, label] of bonusTypes.filter(([value]) =>
+      value !== "double" || activePlatformIds.length === 2 ||
+      savedConfig?.type === "double")) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "active-bonus-type-button";
       button.dataset.type = value;
-      button.textContent = label;
+      const unavailableDouble = value === "double" && activePlatformIds.length !== 2;
+      button.textContent = unavailableDouble ? "Doble (requiere ambas)" : label;
+      button.disabled = unavailableDouble;
+      if (unavailableDouble) {
+        button.title = "Se conserva la configuración, pero no se puede seleccionar con una plataforma desactivada.";
+      }
       button.setAttribute("aria-pressed", String(value === selectedBonusType));
       button.addEventListener("click", () => {
         selectedBonusType = value;
+        if (value !== "specific") preserveDisabledSpecificPlatform = false;
         updateTypeFields();
       });
       typeSelector.append(button);
@@ -6350,13 +6674,18 @@
     platformLabel.className = "active-bonus-platform-field";
     platformLabel.textContent = "Plataforma";
     const platformSelect = document.createElement("select");
-    for (const [value, label] of [["ganamos", "Ganamos"], ["multipanel", "MultiPanel"]]) {
+    for (const [value, label] of [
+      ["ganamos", "Ganamos"],
+      ["multipanel", "MultiPanel"]
+    ].filter(([platform]) => activePlatformIds.includes(platform))) {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = label;
       platformSelect.append(option);
     }
-    platformSelect.value = savedConfig?.platform || "ganamos";
+    platformSelect.value = preserveDisabledSpecificPlatform
+      ? activePlatformIds[0]
+      : savedConfig?.platform || activePlatformIds[0];
     dialog.dataset.platform = platformSelect.value;
     platformLabel.append(platformSelect);
     specificGroup.append(platformLabel, createPercentField("specificPercent", "Porcentaje"));
@@ -6437,12 +6766,14 @@
       dialog.dataset.bonusType = selectedBonusType;
       dialog.classList.toggle("has-mysterious-outcomes", selectedBonusType === "mysterious");
       for (const [type, group] of Object.entries(groups)) {
-        group.hidden = type !== selectedBonusType;
+        group.hidden = type !== selectedBonusType ||
+          (type === "double" && activePlatformIds.length !== 2);
       }
       for (const button of typeSelector.querySelectorAll(".active-bonus-type-button")) {
         button.setAttribute("aria-pressed", String(button.dataset.type === selectedBonusType));
       }
-      platformLabel.hidden = selectedBonusType !== "specific";
+      platformLabel.hidden = selectedBonusType !== "specific" ||
+        preserveDisabledSpecificPlatform;
     };
     platformSelect.addEventListener("change", () => {
       dialog.dataset.platform = platformSelect.value;
@@ -6613,7 +6944,7 @@
     for (const [platform, label] of [
       ["ganamos", "Ganamos Caído"],
       ["multipanel", "MultiPanel Caído"]
-    ]) {
+    ].filter(([platform]) => isPlatformEnabled(platform))) {
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "platform-outage-toggle";
@@ -6830,7 +7161,9 @@
         config.multipanel = percentages.multipanel.value;
       }
       if (selectedType === "specific") {
-        config.platform = platformSelect.value;
+        config.platform = preserveDisabledSpecificPlatform
+          ? savedConfig.platform
+          : platformSelect.value;
         config.percent = percentages.specificPercent.value;
       }
       if (selectedType === "special") {
@@ -7135,10 +7468,11 @@
     const errors = card?.querySelector(".agent-balance-error-view");
     if (!card || !errors) return;
 
-    for (const platform of ["ganamos", "multipanel"]) {
+    for (const platform of getEnabledPlatformIds()) {
       if (platformOutageConfig[platform]) delete agentBalanceErrors[platform];
     }
-    const entries = Object.entries(agentBalanceErrors);
+    const entries = Object.entries(agentBalanceErrors)
+      .filter(([platform]) => isPlatformEnabled(platform));
     const hasErrors = entries.length > 0;
     card.classList.toggle("has-errors", hasErrors);
     errors.hidden = !hasErrors;
@@ -7319,7 +7653,7 @@
       for (const [platform, platformName] of [
         ["ganamos", "Ganamos"],
         ["multipanel", "MultiPanel"]
-      ]) {
+      ].filter(([platform]) => isPlatformEnabled(platform))) {
         const enabled = isAgentBalanceSourceEnabled(destination.id, platform);
         const row = document.createElement("div");
         row.className = "agent-balance-remote-platform";
@@ -7446,7 +7780,9 @@
   }
 
   async function renderRemoteAgentBalances(host, platform, destinations, { force = false } = {}) {
+    if (!isPlatformEnabled(platform)) return;
     await loadAgentBalanceSourcePolicy();
+    if (!isPlatformEnabled(platform)) return;
     const enabledDestinations = destinations.filter((destination) =>
       isAgentBalanceSourceEnabled(destination.id, platform));
     for (const destination of enabledDestinations) {
@@ -7496,6 +7832,7 @@
       }
     }));
 
+    if (!isPlatformEnabled(platform)) return;
     for (const { destination, balance, error } of results) {
       setRemoteAgentBalanceReading(destination.id, platform, {
         balance,
@@ -7729,7 +8066,7 @@
     return movements.filter((movement) =>
       Number.isFinite(movement.timestamp) &&
       Number.isFinite(movement.amount) &&
-      ["ganamos", "multipanel"].includes(movement.platform) &&
+      isPlatformEnabled(movement.platform) &&
       movement.timestamp <= Date.now())[0] || null;
   }
 
@@ -7773,7 +8110,7 @@
         candidate.timestamp >= cutoff &&
         candidate.timestamp <= Date.now() &&
         Number.isFinite(candidate.amount) &&
-        ["ganamos", "multipanel"].includes(candidate.platform));
+        isPlatformEnabled(candidate.platform));
       return movement ? { ...movement, relatedContact: contact } : null;
     }));
 
@@ -11099,6 +11436,7 @@
     card.append(toggle, rows, remoteGrid, movementView, errorView);
     shadow.append(stylesheet, card);
     document.documentElement.append(host);
+    updateAgentBalancePlatformVisibility(host);
     void loadAgentBalanceSourcePolicy()
       .catch((error) => console.error(
         "[Ganamos balance extension] No se pudo cargar la configuración de fuentes de balance.",
@@ -11118,6 +11456,7 @@
   }
 
   async function syncAgentBalanceToCaja(host, platform, balance, observedAt) {
+    if (!isPlatformEnabled(platform)) return;
     const errorKey = `caja-agent-balance-sync:${platform}`;
     const remoteWarningKey = `caja-agent-balance-remote:${platform}`;
     try {
@@ -11198,6 +11537,7 @@
     host = createAgentBalancePanel(),
     { force = false, destinationId = null } = {}
   ) {
+    if (!isPlatformEnabled("ganamos")) return;
     if (agentBalanceLoading) return;
     const label = host.shadowRoot?.querySelector('.agent-balance-label[data-platform="ganamos"]');
     const amount = host.shadowRoot?.querySelector('.agent-balance-amount[data-platform="ganamos"]');
@@ -11215,6 +11555,7 @@
     setAgentBalanceThreshold(amount, "ganamos", null);
     try {
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
+      if (!isPlatformEnabled("ganamos")) return;
       const targetDestinations = destinationId
         ? destinations.filter((destination) => destination.id === destinationId)
         : destinations;
@@ -11223,6 +11564,7 @@
       }
       if (targetDestinations.length) {
         await renderRemoteAgentBalances(host, "ganamos", targetDestinations, { force });
+        if (!isPlatformEnabled("ganamos")) return;
         await reportCajaRemoteBalanceNotSynced(host, "ganamos");
         return;
       }
@@ -11236,6 +11578,7 @@
         ...(force ? { data: { force: true } } : {})
       });
       if (!response?.ok) throw new Error(response?.error || "No se pudo consultar el balance del agente.");
+      if (!isPlatformEnabled("ganamos")) return;
       if (platformOutageConfig.ganamos) {
         setAgentBalanceUnavailable(host, "ganamos");
         return;
@@ -11248,6 +11591,7 @@
       amount.textContent = `$${formatCurrency(Number(response.balance))}`;
       setAgentBalanceThreshold(amount, "ganamos", Number(response.balance));
     } catch (error) {
+      if (!isPlatformEnabled("ganamos")) return;
       if (platformOutageConfig.ganamos) {
         setAgentBalanceUnavailable(host, "ganamos");
         return;
@@ -11270,6 +11614,7 @@
     host = createAgentBalancePanel(),
     { force = false, destinationId = null } = {}
   ) {
+    if (!isPlatformEnabled("multipanel")) return;
     if (multiPanelAgentBalanceLoading) return;
     const label = host.shadowRoot?.querySelector('.agent-balance-label[data-platform="multipanel"]');
     const amount = host.shadowRoot?.querySelector('.agent-balance-amount[data-platform="multipanel"]');
@@ -11287,6 +11632,7 @@
     setAgentBalanceThreshold(amount, "multipanel", null);
     try {
       const destinations = await getConfiguredRemoteBalanceDestinations(host);
+      if (!isPlatformEnabled("multipanel")) return;
       const targetDestinations = destinationId
         ? destinations.filter((destination) => destination.id === destinationId)
         : destinations;
@@ -11295,6 +11641,7 @@
       }
       if (targetDestinations.length) {
         await renderRemoteAgentBalances(host, "multipanel", targetDestinations, { force });
+        if (!isPlatformEnabled("multipanel")) return;
         await reportCajaRemoteBalanceNotSynced(host, "multipanel");
         return;
       }
@@ -11308,6 +11655,7 @@
         ...(force ? { data: { force: true } } : {})
       });
       if (!response?.ok) throw new Error(response?.error || "No se pudo consultar el balance del agente MultiPanel.");
+      if (!isPlatformEnabled("multipanel")) return;
       if (platformOutageConfig.multipanel) {
         setAgentBalanceUnavailable(host, "multipanel");
         return;
@@ -11320,6 +11668,7 @@
       amount.textContent = `$${formatCurrency(Number(response.balance))}`;
       setAgentBalanceThreshold(amount, "multipanel", Number(response.balance));
     } catch (error) {
+      if (!isPlatformEnabled("multipanel")) return;
       if (platformOutageConfig.multipanel) {
         setAgentBalanceUnavailable(host, "multipanel");
         return;
@@ -11539,7 +11888,7 @@
       ganamos: usernames.ganamos || "",
       multipanel: usernames.multipanel || ""
     };
-    const presentPlatforms = ["ganamos", "multipanel"]
+    const presentPlatforms = getEnabledPlatformIds()
       .filter((platform) => existing[platform]);
     if (!presentPlatforms.length) {
       throw new Error("No se encontró un usuario de Ganamos o MultiPanel en el nombre del contacto.");
@@ -12002,7 +12351,7 @@
       ["multipanel", host.dataset.multipanelUsername]
     ];
     const accountsToFetch = accounts.filter(([platform, username]) =>
-      username && !platformOutageConfig[platform]);
+      username && isPlatformEnabled(platform) && !platformOutageConfig[platform]);
     if (!host.shadowRoot || !accounts.some(([, username]) => username)) return;
 
     const requestAccountsKey = host.dataset.accounts;
@@ -12029,6 +12378,7 @@
         });
         if (!response?.ok) throw new Error(response?.error || "consulta fallida");
         if (host.dataset.accounts !== requestAccountsKey) return;
+        if (!isPlatformEnabled(platform)) return;
         if (platformOutageConfig[platform]) {
           host.balanceStates[platform] = { unavailable: true };
           dismissToast(`balance:${requestAccountsKey}:${platform}`);
@@ -12038,6 +12388,7 @@
         dismissToast(`balance:${requestAccountsKey}:${platform}`);
       } catch (error) {
         if (host.dataset.accounts !== requestAccountsKey) return;
+        if (!isPlatformEnabled(platform)) return;
         if (platformOutageConfig[platform]) {
           host.balanceStates[platform] = { unavailable: true };
           dismissToast(`balance:${requestAccountsKey}:${platform}`);
@@ -12196,7 +12547,8 @@
     const refresh = status?.querySelector(".refresh");
     if (!label || !refresh) return;
 
-    const visibleAccounts = accounts.filter(([, username]) => username);
+    const visibleAccounts = accounts.filter(([platform, username]) =>
+      username && isPlatformEnabled(platform));
     label.replaceChildren();
     visibleAccounts.forEach(([platform], index) => {
       if (index > 0) label.append(document.createTextNode(" | "));
@@ -12222,15 +12574,16 @@
       } else balanceText = "pendiente";
       label.append(document.createTextNode(`: ${balanceText}`));
     });
-    refresh.disabled = Object.values(host.sportBetsStates || {})
-      .some((state) => state?.loading) ||
-      accounts.some(([platform, username]) => username && host.balanceStates?.[platform]?.loading);
+    refresh.disabled = Object.entries(host.sportBetsStates || {})
+      .some(([platform, state]) => isPlatformEnabled(platform) && state?.loading) ||
+      accounts.some(([platform, username]) =>
+        username && isPlatformEnabled(platform) && host.balanceStates?.[platform]?.loading);
   }
 
   function renderSportBetsCount(host) {
     const label = host.shadowRoot?.querySelector(".sport-bets-label");
     if (!label) return;
-    const counts = ["ganamos", "multipanel"]
+    const counts = getEnabledPlatformIds()
       .map((platform) => ({
         platform,
         count: host.sportBetsStates?.[platform]?.count
@@ -12279,12 +12632,14 @@
   async function openExchangeDialog(host) {
     const root = host.shadowRoot?.querySelector(".dialog-root");
     const openedAccountsKey = host.dataset.accounts;
+    const activePlatforms = getEnabledPlatformIds();
     const usernames = {
       ganamos: host.dataset.username,
       multipanel: host.dataset.multipanelUsername
     };
     const platformName = (platform) => platform === "ganamos" ? "Ganamos" : "MultiPanel";
-    if (!root || !usernames.ganamos || !usernames.multipanel) return;
+    if (!root || activePlatforms.length !== 2 ||
+      !activePlatforms.every((platform) => usernames[platform])) return;
     root.replaceChildren();
 
     const modal = document.createElement("div");
@@ -12314,7 +12669,10 @@
       const select = document.createElement("select");
       select.className = "exchange-platform-select";
       select.dataset.platform = direction === "from" ? "ganamos" : "multipanel";
-      for (const [platform, name] of [["ganamos", "Ganamos"], ["multipanel", "MultiPanel"]]) {
+      for (const [platform, name] of [
+        ["ganamos", "Ganamos"],
+        ["multipanel", "MultiPanel"]
+      ].filter(([platform]) => isPlatformEnabled(platform))) {
         const option = document.createElement("option");
         option.value = platform;
         option.textContent = name;
@@ -12327,7 +12685,7 @@
       label.append(select);
       platformFields.append(label);
     }
-    const cachedBalances = ["ganamos", "multipanel"].map((platform) => ({
+    const cachedBalances = activePlatforms.map((platform) => ({
       platform,
       balance: parseBalance(host.balanceStates?.[platform]?.balance)
     })).filter(({ balance }) => balance !== null);
@@ -12943,7 +13301,7 @@
 
     void (async () => {
       try {
-        const results = await Promise.all(["ganamos", "multipanel"].map(async (platform) => {
+        const results = await Promise.all(getEnabledPlatformIds().map(async (platform) => {
           if (platformOutageConfig[platform]) {
             return { platform, error: new Error(`${platformName(platform)} está marcada como caída.`) };
           }
@@ -13027,20 +13385,21 @@
     const openedAccountsKey = host.dataset.accounts;
     const getPlatformUsername = (platform) =>
       platform === "ganamos" ? host.dataset.username : host.dataset.multipanelUsername;
+    const activePlatforms = getEnabledPlatformIds();
+    const availablePlatforms = activePlatforms.filter((platform) =>
+      getPlatformUsername(platform));
     const contactPreferredPlatform = host.dataset.defaultPlatform ||
       (host.dataset.username ? "ganamos" : "multipanel");
-    const outagePreferredPlatform = platformOutageConfig.ganamos !== platformOutageConfig.multipanel
+    const outagePreferredPlatform = isPlatformEnabled("ganamos") &&
+      isPlatformEnabled("multipanel") &&
+      platformOutageConfig.ganamos !== platformOutageConfig.multipanel
       ? platformOutageConfig.ganamos
         ? "multipanel"
         : "ganamos"
       : contactPreferredPlatform;
-    let selectedPlatform = getPlatformUsername(outagePreferredPlatform)
-      ? outagePreferredPlatform
-      : getPlatformUsername(contactPreferredPlatform)
-        ? contactPreferredPlatform
-        : host.dataset.username
-          ? "ganamos"
-          : "multipanel";
+    let selectedPlatform = [outagePreferredPlatform, contactPreferredPlatform]
+      .find((platform) => availablePlatforms.includes(platform)) ||
+      availablePlatforms[0];
     let activeBonusConfig = activeBonusConfigCache;
     let activeBonusConfigLoadFailed = false;
     let bonusDisabled = host.dataset.bonusDisabled === "true";
@@ -13114,7 +13473,7 @@
       ? chooseMysteriousBonusPercent(activeBonusConfig)
       : null;
     let applyPlatformBonus = () => {};
-    if (!root || !getPlatformUsername(selectedPlatform)) return;
+    if (!root || !selectedPlatform) return;
     root.replaceChildren();
 
     modal = document.createElement("div");
@@ -13149,7 +13508,10 @@
     const selector = document.createElement("div");
     selector.className = "platform-selector";
     const platformButtons = new Map();
-    for (const [platform, label] of [["ganamos", "Ganamos"], ["multipanel", "MultiPanel"]]) {
+    for (const [platform, label] of [
+      ["ganamos", "Ganamos"],
+      ["multipanel", "MultiPanel"]
+    ].filter(([platform]) => isPlatformEnabled(platform))) {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.platform = platform;
@@ -14150,11 +14512,12 @@
     const root = host.shadowRoot?.querySelector(".dialog-root");
     const phone = host.dataset.contactPhone || "";
     const accountsKey = host.dataset.accounts;
+    const activePlatforms = getEnabledPlatformIds();
     const existingUsername = forcedPlatform === "ganamos"
       ? host.dataset.multipanelUsername
       : host.dataset.username;
     if (!root || (!forcedPlatform && phone.length < 4) ||
-      (forcedPlatform && (!["ganamos", "multipanel"].includes(forcedPlatform) ||
+      (forcedPlatform && (!activePlatforms.includes(forcedPlatform) ||
         (!migration && !initialAliasBase && !existingUsername))) ||
       (migration && (migration.platform !== forcedPlatform ||
         typeof migration.base !== "string" || !migration.base)) ||
@@ -14183,7 +14546,8 @@
     if (host.dataset.accounts !== accountsKey || !root.isConnected) return;
     root.replaceChildren();
 
-    let selectedPlatform = forcedPlatform || "ganamos";
+    let selectedPlatform = forcedPlatform || activePlatforms[0];
+    if (!selectedPlatform) return;
     let updateGeneratedUsername = () => {};
     let updateDestinationAvailability = () => {};
     const modal = document.createElement("div");
@@ -14347,7 +14711,10 @@
     updateGeneratedUsername();
 
     if (!forcedPlatform) {
-      for (const [platform, label] of [["ganamos", "Ganamos"], ["multipanel", "MultiPanel"]]) {
+      for (const [platform, label] of [
+        ["ganamos", "Ganamos"],
+        ["multipanel", "MultiPanel"]
+      ].filter(([platform]) => activePlatforms.includes(platform))) {
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.platform = platform;
@@ -14551,11 +14918,12 @@
     const availablePlatforms = [
       ["ganamos", host.dataset.username],
       ["multipanel", host.dataset.multipanelUsername]
-    ].filter(([, username]) => Boolean(username));
+    ].filter(([platform, username]) =>
+      isPlatformEnabled(platform) && Boolean(username));
     if (isCandidateSelection &&
       (host.dataset.username || host.dataset.multipanelUsername || !host.dataset.contactPhone ||
         targetUsers.some(({ platform, username, destinationId }) =>
-          !["ganamos", "multipanel"].includes(platform) ||
+          !isPlatformEnabled(platform) ||
           typeof username !== "string" ||
           (destinationId != null && typeof destinationId !== "string")))) return;
     if (isCandidateSelection ? !targetUsers.length : !availablePlatforms.length) return;
@@ -14703,7 +15071,7 @@
       const namesByPlatform = [];
       result ||= {};
       result.errors ||= {};
-      for (const platform of ["ganamos", "multipanel"]) {
+      for (const platform of getEnabledPlatformIds()) {
         if (destinationId &&
           !isAgentBalanceSourceEnabled(destinationId, platform)) continue;
         const names = result?.[platform];
@@ -14814,7 +15182,7 @@
         error.title = String(message);
         resultsContainer.append(error);
       }
-      for (const platform of ["ganamos", "multipanel"]) {
+      for (const platform of getEnabledPlatformIds()) {
         if (!result.errors[platform]) dismissToast(`user-search:${name}:${digits}:${platform}`);
       }
     };
@@ -14830,12 +15198,12 @@
 
       if (destinations.length) {
         const enabledDestinations = destinations.filter((destination) =>
-          isAgentBalanceSourceEnabled(destination.id, "ganamos") ||
-          isAgentBalanceSourceEnabled(destination.id, "multipanel"));
+          getEnabledPlatformIds().some((platform) =>
+            isAgentBalanceSourceEnabled(destination.id, platform)));
         if (!enabledDestinations.length) return;
         const results = await Promise.all(enabledDestinations.map(async (destination) => {
           try {
-            const enabledPlatforms = ["ganamos", "multipanel"]
+            const enabledPlatforms = getEnabledPlatformIds()
               .filter((platform) =>
                 isAgentBalanceSourceEnabled(destination.id, platform));
             const response = await chrome.runtime.sendMessage({
@@ -15040,7 +15408,10 @@
         "[Ganamos balance extension] No se pudo cargar el monto máximo de retiro.",
         error
       ));
-    const hasPlatformUsers = Boolean(usernames?.ganamos || usernames?.multipanel);
+    const activePlatformIds = getEnabledPlatformIds();
+    const hasPlatformUsers = activePlatformIds.some((platform) =>
+      Boolean(usernames?.[platform]));
+    const hasAnyPlatformUsers = Boolean(usernames?.ganamos || usernames?.multipanel);
     host.passwordResetCandidates = [];
     updateDepositBonusBypassVisibility(
       Boolean(activeBonusHost?.dataset.bonusType && activeBonusHost.dataset.bonusType !== "none"),
@@ -15051,23 +15422,29 @@
     contactUserSearch.hidden = true;
     contactUserSearch.querySelector(".contact-user-search-results").replaceChildren();
     host.shadowRoot.querySelector(".user-information-button").hidden =
-      !hasPlatformUsers && !hasUnblockButton;
+      !hasAnyPlatformUsers && !hasUnblockButton;
     host.shadowRoot.querySelector(".reschedule-button").hidden = !hasPlatformUsers;
     host.shadowRoot.querySelector(".exchange-button").hidden =
-      !usernames?.ganamos || !usernames?.multipanel;
+      activePlatformIds.length < 2 ||
+      !activePlatformIds.every((platform) => Boolean(usernames?.[platform]));
     updateWithdrawalLimitIndicator();
-    const missingPlatform = usernames?.ganamos && !usernames?.multipanel
-      ? "multipanel"
-      : usernames?.multipanel && !usernames?.ganamos
-        ? "ganamos"
-        : null;
+    const missingPlatform = activePlatformIds.length === 1
+      ? !usernames?.[activePlatformIds[0]] &&
+        (hasAnyPlatformUsers || Boolean(phone))
+        ? activePlatformIds[0]
+        : null
+      : usernames?.ganamos && !usernames?.multipanel
+        ? "multipanel"
+        : usernames?.multipanel && !usernames?.ganamos
+          ? "ganamos"
+          : null;
     host.shadowRoot.querySelector('[data-action="deposit"]').hidden = !hasPlatformUsers;
     host.shadowRoot.querySelector(".deposit-action-group").hidden = !hasPlatformUsers;
     host.shadowRoot.querySelector(".withdrawal-action-group").hidden = !hasPlatformUsers;
     host.shadowRoot.querySelector(".password-reset-button").hidden = !hasPlatformUsers;
     host.shadowRoot.querySelector(".status").hidden = !hasPlatformUsers;
     const createUserButton = host.shadowRoot.querySelector(".create-user-button");
-    const legacyMigrations = ["ganamos", "multipanel"]
+    const legacyMigrations = activePlatformIds
       .filter((platform) => !usernames?.[platform] && usernames?.legacy?.[platform])
       .map((platform) => ({ platform, ...usernames.legacy[platform] }));
     host.legacyMigrations = legacyMigrations;
@@ -15109,9 +15486,10 @@
     }
     createUserButton.hidden = showStandaloneMigrations ||
       (!missingPlatform && (!phone || hasPlatformUsers));
-    const createFromScratch = !hasPlatformUsers && Boolean(phone);
+    const createFromScratch = getEnabledPlatformIds().length > 0 &&
+      !hasPlatformUsers && Boolean(phone);
     createUserButton.dataset.mode = createFromScratch ? "full" : "compact";
-    createUserButton.dataset.platform = missingPlatform || "ganamos";
+    createUserButton.dataset.platform = missingPlatform || activePlatformIds[0] || "ganamos";
     const missingPlatformMigration = legacyMigrations.find(({ platform }) =>
       platform === missingPlatform);
     const createUserLabel = createFromScratch

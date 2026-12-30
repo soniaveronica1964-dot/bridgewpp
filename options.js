@@ -5,6 +5,8 @@ const ganamosSuffixInput = document.querySelector("#ganamosSuffix");
 const ganamosLegacySuffixesInput = document.querySelector("#ganamosLegacySuffixes");
 const multiPanelSuffixInput = document.querySelector("#multiPanelSuffix");
 const multiPanelLegacySuffixesInput = document.querySelector("#multiPanelLegacySuffixes");
+const ganamosEnabledInput = document.querySelector("#ganamosEnabled");
+const multiPanelEnabledInput = document.querySelector("#multiPanelEnabled");
 const userCreationPasswordInput = document.querySelector("#userCreationPassword");
 const defaultWithdrawalLimitInput = document.querySelector("#defaultWithdrawalLimit");
 const statusRedAlertIntervalSecondsInput = document.querySelector("#statusRedAlertIntervalSeconds");
@@ -26,6 +28,7 @@ const agentBalanceThresholdInputs = {
 const AGENT_BALANCE_THRESHOLDS_KEY = "agentBalanceThresholds";
 const STATUS_RED_ALERT_INTERVAL_SECONDS_KEY = "statusRedAlertIntervalSeconds";
 const MULTIPANEL_KEEPALIVE_CONFIG_KEY = "multipanelSessionKeepaliveConfig";
+const ENABLED_PLATFORMS_KEY = "enabledPlatforms";
 const MAX_STATUS_RED_ALERT_INTERVAL_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000);
 const DEFAULT_AGENT_BALANCE_THRESHOLDS = {
   ganamos: { yellow: 0, orange: 0, red: 0 },
@@ -105,7 +108,8 @@ function updateCajaSyncStatus(settings, prefix = "Configuración cargada.") {
     environment?.supabaseUrl && environment?.anonKey && environment?.boxId
   );
   const platformsReady = !settings.syncChips ||
-    Boolean(environment?.platforms?.ganamosId && environment?.platforms?.multipanelId);
+    getEnabledPlatformIds().every((platform) =>
+      Boolean(environment?.platforms?.[`${platform}Id`]));
   cajaSyncStatus.textContent = connectionReady && platformsReady
     ? `${prefix} Sincronización automática de ${enabledFeatures.join(" y ")} habilitada para esta conexión.`
     : `${prefix} La sincronización de ${enabledFeatures.join(" y ")} está seleccionada, pero todavía no se ejecutará hasta completar la conexión, la caja y las plataformas de Supabase.`;
@@ -137,6 +141,26 @@ function validateAgentBalanceThresholds(thresholds) {
     };
   }
   return normalized;
+}
+
+function validateEnabledPlatforms(platforms) {
+  if (!platforms || typeof platforms !== "object" || Array.isArray(platforms) ||
+    Object.keys(platforms).some((platform) => !["ganamos", "multipanel"].includes(platform)) ||
+    typeof platforms.ganamos !== "boolean" ||
+    typeof platforms.multipanel !== "boolean") {
+    throw new Error("La configuración de plataformas habilitadas no es válida.");
+  }
+  if (!platforms.ganamos && !platforms.multipanel) {
+    throw new Error("Dejá al menos una plataforma habilitada.");
+  }
+  return { ganamos: platforms.ganamos, multipanel: platforms.multipanel };
+}
+
+function getEnabledPlatformIds() {
+  return [
+    ...(ganamosEnabledInput.checked ? ["ganamos"] : []),
+    ...(multiPanelEnabledInput.checked ? ["multipanel"] : [])
+  ];
 }
 
 function validateStatusRedAlertIntervalSeconds(seconds) {
@@ -419,11 +443,18 @@ cajaSyncForm.addEventListener("submit", async (event) => {
       (!activeEnvironment.supabaseUrl || !activeEnvironment.anonKey || !activeEnvironment.boxId)) {
       throw new Error("Probá la conexión y elegí una caja antes de habilitar sincronizaciones.");
     }
+    const enabledPlatforms = getEnabledPlatformIds();
     if (settings.syncChips &&
-      (!activeEnvironment.platforms.ganamosId || !activeEnvironment.platforms.multipanelId)) {
-      throw new Error("Elegí las plataformas de Caja para Ganamos y MultiPanel antes de sincronizar fichas.");
+      enabledPlatforms.some((platform) =>
+        !activeEnvironment.platforms[`${platform}Id`])) {
+      throw new Error(
+        `Elegí la plataforma de Caja para ${enabledPlatforms
+          .filter((platform) => !activeEnvironment.platforms[`${platform}Id`])
+          .map((platform) => platform === "ganamos" ? "Ganamos" : "MultiPanel")
+          .join(" y ")} antes de sincronizar fichas.`
+      );
     }
-    if (settings.syncChips &&
+    if (settings.syncChips && enabledPlatforms.length === 2 &&
       activeEnvironment.platforms.ganamosId === activeEnvironment.platforms.multipanelId) {
       throw new Error("Ganamos y MultiPanel deben apuntar a plataformas distintas en Caja.");
     }
@@ -1461,6 +1492,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   const token = tokenInput.value.trim();
   const ganamosSuffix = ganamosSuffixInput.value.trim().toLowerCase();
   const multiPanelSuffix = multiPanelSuffixInput.value.trim().toLowerCase();
+  let enabledPlatforms;
   const defaultWithdrawalLimit = Number(defaultWithdrawalLimitInput.value);
   const rawStatusRedAlertIntervalSeconds = statusRedAlertIntervalSecondsInput.value.trim();
   let statusRedAlertIntervalSeconds;
@@ -1475,6 +1507,15 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
   }
   if (!Number.isFinite(defaultWithdrawalLimit) || defaultWithdrawalLimit < 0) {
     status.textContent = "Ingresá un monto máximo de retiro predeterminado válido.";
+    return;
+  }
+  try {
+    enabledPlatforms = validateEnabledPlatforms({
+      ganamos: ganamosEnabledInput.checked,
+      multipanel: multiPanelEnabledInput.checked
+    });
+  } catch (error) {
+    status.textContent = error.message;
     return;
   }
   try {
@@ -1560,6 +1601,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
       ganamosLegacySuffixes,
       multiPanelSuffix,
       multiPanelLegacySuffixes,
+      [ENABLED_PLATFORMS_KEY]: enabledPlatforms,
       userCreationPassword: userCreationPasswordInput.value,
       defaultWithdrawalLimit,
       [AGENT_BALANCE_THRESHOLDS_KEY]: agentBalanceThresholds,
@@ -1572,7 +1614,7 @@ document.querySelector("#settings").addEventListener("submit", async (event) => 
     await stateStorage.set(stateChanges);
     const removedOrigins = previousOrigins.filter((origin) => !origins.includes(origin));
     if (removedOrigins.length) await chrome.permissions.remove({ origins: removedOrigins });
-    status.textContent = "Configuración guardada. Recargá WhatsApp Web para aplicar los cambios.";
+    status.textContent = "Configuración guardada. WhatsApp Web actualizará las plataformas habilitadas; recargalo si algún panel no se actualiza.";
   } catch (error) {
     status.textContent = `No se pudo guardar la configuración: ${error.message}`;
   }
@@ -1605,6 +1647,7 @@ stateStorage.get([
   "ganamosLegacySuffixes",
   "multiPanelSuffix",
   "multiPanelLegacySuffixes",
+  ENABLED_PLATFORMS_KEY,
   "userCreationPassword",
   "defaultWithdrawalLimit",
   AGENT_BALANCE_THRESHOLDS_KEY,
@@ -1620,6 +1663,7 @@ stateStorage.get([
     ganamosLegacySuffixes,
     multiPanelSuffix,
     multiPanelLegacySuffixes,
+    enabledPlatforms,
     userCreationPassword,
     defaultWithdrawalLimit,
     agentBalanceThresholds,
@@ -1634,6 +1678,17 @@ stateStorage.get([
     tokenInput.value = typeof bridgeToken === "string" ? bridgeToken : "";
     ganamosSuffixInput.value = typeof ganamosSuffix === "string" ? ganamosSuffix : "f";
     multiPanelSuffixInput.value = typeof multiPanelSuffix === "string" ? multiPanelSuffix : "y";
+    try {
+      const validatedPlatforms = enabledPlatforms == null
+        ? { ganamos: true, multipanel: true }
+        : validateEnabledPlatforms(enabledPlatforms);
+      ganamosEnabledInput.checked = validatedPlatforms.ganamos;
+      multiPanelEnabledInput.checked = validatedPlatforms.multipanel;
+    } catch (error) {
+      ganamosEnabledInput.checked = true;
+      multiPanelEnabledInput.checked = true;
+      status.textContent = `No se pudo cargar la disponibilidad de plataformas: ${error.message}`;
+    }
     const activeSuffixes = [ganamosSuffixInput.value.toLowerCase(), multiPanelSuffixInput.value.toLowerCase()];
     ganamosLegacySuffixesInput.value = typeof ganamosLegacySuffixes === "string"
       ? ganamosLegacySuffixes

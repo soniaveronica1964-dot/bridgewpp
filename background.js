@@ -36,6 +36,8 @@ const SHARED_STATE_KEYS = new Set([
 ]);
 const USER_ACCOUNT_SETTING_PREFIX = "userSetting:";
 const PLATFORM_OUTAGE_CONFIG_KEY = "platformOutageConfig";
+const ENABLED_PLATFORMS_KEY = "enabledPlatforms";
+const SUPPORTED_PLATFORMS = ["ganamos", "multipanel"];
 const stateChangedListeners = new Set();
 const statusDebuggerSessions = new Map();
 const loadedProfileStateKeys = new Set();
@@ -131,7 +133,9 @@ async function syncSharedBalanceState(revision, globalSearchRevision) {
     throw new Error("El puente devolvió un estado compartido del balance inválido.");
   }
   const nextState = { ganamos: null, multipanel: null };
+  const enabledPlatforms = await readEnabledPlatforms();
   for (const platform of ["ganamos", "multipanel"]) {
+    if (!enabledPlatforms[platform]) continue;
     const value = update.state[platform];
     if (value == null) continue;
     if (!isValidSharedBalanceRecord(value)) {
@@ -163,6 +167,7 @@ function getCachedPlatformBalance(platform, loader, { force = false } = {}) {
   }
 
   const request = loader().then(async (value) => {
+    await requireEnabledPlatforms([platform]);
     agentBalanceCache.set(cacheKey, {
       value,
       expiresAt: Date.now() + AGENT_BALANCE_CACHE_TTL_MS,
@@ -357,6 +362,55 @@ async function getExtensionState(keys = null) {
     : selectedKeys;
   for (const key of loadedKeys) loadedProfileStateKeys.add(key);
   return response.values;
+}
+
+function validateEnabledPlatforms(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+    Object.keys(value).some((platform) => !SUPPORTED_PLATFORMS.includes(platform)) ||
+    typeof value.ganamos !== "boolean" ||
+    typeof value.multipanel !== "boolean" ||
+    (!value.ganamos && !value.multipanel)) {
+    throw new Error("La configuración de plataformas habilitadas no es válida. Dejá al menos una activa.");
+  }
+  return { ganamos: value.ganamos, multipanel: value.multipanel };
+}
+
+async function readEnabledPlatforms() {
+  const stored = await getExtensionState(ENABLED_PLATFORMS_KEY);
+  const value = stored[ENABLED_PLATFORMS_KEY];
+  return !Object.hasOwn(stored, ENABLED_PLATFORMS_KEY)
+    ? { ganamos: true, multipanel: true }
+    : validateEnabledPlatforms(value);
+}
+
+async function requireEnabledPlatforms(platforms, enabled = null) {
+  enabled ||= await readEnabledPlatforms();
+  for (const platform of platforms) {
+    if (!SUPPORTED_PLATFORMS.includes(platform)) {
+      throw new Error("La plataforma solicitada no está implementada.");
+    }
+    if (!enabled[platform]) {
+      const label = platform === "ganamos" ? "Ganamos" : "MultiPanel";
+      throw new Error(`${label} está deshabilitada en la configuración de la extensión.`);
+    }
+  }
+  return enabled;
+}
+
+function getMessagePlatforms(message, enabled) {
+  if (message.type === "AGENT_BALANCE_REQUEST") return ["ganamos"];
+  if (message.type === "MULTIPANEL_AGENT_BALANCE_REQUEST") return ["multipanel"];
+  if (message.type === "TOP_USER_BALANCES_REQUEST") return [message.data.platform];
+  if (message.type === "USER_SEARCH_REQUEST") {
+    return message.data.platform
+      ? [message.data.platform]
+      : SUPPORTED_PLATFORMS.filter((platform) => enabled[platform]);
+  }
+  if (message.type === "EXCHANGE_REQUEST") {
+    return [message.data.fromPlatform, message.data.toPlatform];
+  }
+  if (message.type === "WITHDRAWAL_HISTORY_REQUEST") return ["ganamos"];
+  return [message.data?.platform || "ganamos"];
 }
 
 async function getProfileRuntimeState() {
@@ -630,6 +684,8 @@ function scheduleMultipanelKeepaliveMainAlarmFromMovement(lastMovementAt, now = 
 async function getMultipanelKeepaliveContext() {
   const { role } = await getBridgeSettings();
   if (!["primary", "standalone"].includes(role)) return null;
+  const enabledPlatforms = await readEnabledPlatforms();
+  if (!enabledPlatforms.multipanel) return null;
   const config = await readMultipanelKeepaliveConfig();
   return config?.enabled ? { role, config } : null;
 }
@@ -644,6 +700,11 @@ async function clearMultipanelKeepaliveAlarms() {
 async function ensureMultipanelKeepaliveAlarm() {
   const { role } = await getBridgeSettings();
   if (!["primary", "standalone"].includes(role)) {
+    await clearMultipanelKeepaliveAlarms();
+    return;
+  }
+  const enabledPlatforms = await readEnabledPlatforms();
+  if (!enabledPlatforms.multipanel) {
     await clearMultipanelKeepaliveAlarms();
     return;
   }
@@ -1767,6 +1828,7 @@ function toMultiPanelMinorUnits(value) {
 }
 
 async function runTransactionRequest(data) {
+  await requireEnabledPlatforms([data.platform]);
   if (data.platform === "multipanel") {
     return runMultiPanelManualOperation(data);
   }
@@ -1795,6 +1857,7 @@ async function runTransactionRequest(data) {
         bonus_amount: bonusAmount
       }
     : { operation: 1, amount: toApiAmount(data.monto) };
+  await requireEnabledPlatforms([data.platform]);
   const response = await requestGanamosJson(
     `/api/agent_admin/user/${encodeURIComponent(user.userId)}/payment/`,
     {
@@ -1847,6 +1910,7 @@ async function runMultiPanelManualOperation(data) {
         ? toMultiPanelMinorUnits(data.bonus.value)
         : "0";
       const amount = toMultiPanelMinorUnits(data.monto);
+      await requireEnabledPlatforms([data.platform]);
       const response = await requestMultiPanelForm("/api/admin/manualDeposit", {
         session: user.session,
         company: "MULT",
@@ -1934,6 +1998,7 @@ function validateExchange(data, suffixes) {
 }
 
 async function runExchangeRequest(data) {
+  await requireEnabledPlatforms([data.fromPlatform, data.toPlatform]);
   const amount = data.monto;
   await runTransactionRequest({
     operation: "withdrawal",
@@ -2782,6 +2847,7 @@ async function sendRemoteOperation(destinationId, message, timeoutMs = 95_000) {
 }
 
 async function sendRemoteCreateUserRequest(data) {
+  await requireEnabledPlatforms([data?.platform]);
   return sendRemoteOperation(data.destinationId, {
     type: "CREATE_USER_REQUEST",
     data: { platform: data.platform, username: data.username }
@@ -2793,6 +2859,7 @@ async function sendRemotePasswordResetRequest(data) {
     typeof data?.nombre !== "string") {
     throw new Error("El usuario o la plataforma no son válidos para restaurar la contraseña.");
   }
+  await requireEnabledPlatforms([data.platform]);
   return sendRemoteOperation(data.destinationId, {
     type: "PASSWORD_RESET_REQUEST",
     data: { platform: data.platform, nombre: data.nombre }
@@ -2803,6 +2870,7 @@ async function getRemoteAgentBalance(data) {
   if (!["ganamos", "multipanel"].includes(data?.platform)) {
     throw new Error("Plataforma no válida para consultar el balance remoto.");
   }
+  await requireEnabledPlatforms([data.platform]);
   if (data.force !== undefined && data.force !== true) {
     throw new Error("La solicitud de actualización remota no es válida.");
   }
@@ -2822,7 +2890,8 @@ async function getRemoteAgentBalance(data) {
     data.destinationId,
     { type: messageType },
     60_000
-  ).then((value) => {
+  ).then(async (value) => {
+    await requireEnabledPlatforms([data.platform]);
     remoteAgentBalanceCache.set(cacheKey, {
       value,
       expiresAt: Date.now() + REMOTE_AGENT_BALANCE_CACHE_TTL_MS,
@@ -2851,11 +2920,18 @@ async function getRemoteUserSearch(data) {
     !["ganamos", "multipanel"].includes(data.platform)) {
     throw new Error("La plataforma de búsqueda remota no es válida.");
   }
+  const enabledPlatforms = await readEnabledPlatforms();
+  const platforms = data.platform
+    ? [data.platform]
+    : SUPPORTED_PLATFORMS.filter((platform) => enabledPlatforms[platform]);
+  await requireEnabledPlatforms(platforms, enabledPlatforms);
+  const platform = data.platform ||
+    (platforms.length === 1 ? platforms[0] : undefined);
   return sendRemoteOperation(data.destinationId, {
     type: "USER_SEARCH_REQUEST",
     data: {
       digits: data.digits,
-      ...(data.platform ? { platform: data.platform } : {})
+      ...(platform ? { platform } : {})
     }
   }, 95_000);
 }
@@ -2919,10 +2995,15 @@ async function executeApiMessage(message) {
   if (!validateApiMessage(message, suffixes)) {
     return { ok: false, error: "Solicitud no válida." };
   }
+  const enabledPlatforms = await readEnabledPlatforms();
+  const messagePlatforms = getMessagePlatforms(message, enabledPlatforms);
+  await requireEnabledPlatforms(messagePlatforms, enabledPlatforms);
   if (message.type === "AGENT_BALANCE_REQUEST") return getGanamosAgentBalance(message.data?.force === true);
   if (message.type === "MULTIPANEL_AGENT_BALANCE_REQUEST") return getMultiPanelAgentBalance(message.data?.force === true);
   if (message.type === "USER_SEARCH_REQUEST") {
-    return searchUsersByDigits(message.data.digits, message.data.platform);
+    const platform = message.data.platform ||
+      (messagePlatforms.length === 1 ? messagePlatforms[0] : null);
+    return searchUsersByDigits(message.data.digits, platform);
   }
   if (message.type === "TOP_USER_BALANCES_REQUEST") {
     return getTopPlatformUsersByBalance(message.data);
@@ -2979,7 +3060,11 @@ async function runInConfiguredProfile(message) {
   if (isNormalTransaction) normalTransactionInProgress += 1;
   try {
     const { role } = await getBridgeSettings();
-    if (role === "secondary") return sendRequestThroughBridge(message);
+    if (role === "secondary") {
+      const enabled = await readEnabledPlatforms();
+      await requireEnabledPlatforms(getMessagePlatforms(message, enabled));
+      return sendRequestThroughBridge(message);
+    }
     return executeApiMessage(message);
   } finally {
     if (isNormalTransaction) normalTransactionInProgress -= 1;
@@ -3099,7 +3184,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
     const operation = message.type === "CAJA_SYNC_AGENT_BALANCE"
-      ? bridgeCajaSync.syncAgentBalance(message.data || {})
+      ? readEnabledPlatforms()
+        .then((enabled) =>
+          requireEnabledPlatforms([message.data?.platform], enabled))
+        .then(() => bridgeCajaSync.syncAgentBalance(message.data || {}))
       : bridgeCajaSync.syncBonus(message.data || {});
     operation.then(sendResponse).catch((error) => sendResponse({
       ok: false,
@@ -3423,8 +3511,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
     getBridgeSettings()
-      .then(({ role }) => {
+      .then(async ({ role }) => {
         if (role === "secondary") throw new Error("La sesión de MultiPanel solo se sincroniza en el perfil principal.");
+        await requireEnabledPlatforms(["multipanel"]);
         return setExtensionState({ multiPanelSession: message.session.trim() });
       })
       .then(() => sendResponse({ ok: true }))
@@ -3843,7 +3932,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 extensionStateOnChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
-  if (changes[MULTIPANEL_KEEPALIVE_CONFIG_KEY] || changes.bridgeRole) {
+  if (changes[ENABLED_PLATFORMS_KEY]) {
+    void readEnabledPlatforms()
+      .then(async (enabled) => {
+        let sharedBalanceChanged = false;
+        for (const platform of SUPPORTED_PLATFORMS) {
+          if (enabled[platform]) continue;
+          agentBalanceCache.delete(platform);
+          if (sharedBalanceSyncState[platform]) {
+            sharedBalanceSyncState[platform] = null;
+            sharedBalanceChanged = true;
+          }
+        }
+        if (sharedBalanceChanged) {
+          sharedBalanceSyncRevision += 1;
+          const { role } = await getBridgeSettings();
+          if (role === "primary") await publishSharedBalanceState();
+        }
+      })
+      .catch((error) => console.error(
+        "[Ganamos balance extension] No se pudieron invalidar los balances de las plataformas deshabilitadas.",
+        error
+      ));
+  }
+  if (changes[MULTIPANEL_KEEPALIVE_CONFIG_KEY] || changes.bridgeRole ||
+    changes[ENABLED_PLATFORMS_KEY]) {
     void ensureMultipanelKeepaliveAlarm().catch((error) => console.error(
       "[Ganamos balance extension] No se pudo actualizar la alarma de actividad MultiPanel.",
       error

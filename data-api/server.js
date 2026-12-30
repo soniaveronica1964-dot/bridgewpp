@@ -358,6 +358,7 @@ const PROFILE_SETTING_KEYS = new Set([
   "ganamosLegacySuffixes",
   "multiPanelSuffix",
   "multiPanelLegacySuffixes",
+  "enabledPlatforms",
   "activeBonusConfig",
   "hiddenAdvertisingProfiles",
   "platformOutageConfig",

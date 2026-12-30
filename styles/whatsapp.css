@@ -5599,19 +5599,40 @@ input::placeholder {
 }
 
 .global-movements-header {
-  display: flex;
+  display: grid;
   flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-bottom: 1px solid #35413b;
 }
 
+.global-movements-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
 .global-movements-header h2 {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.global-movements-actions,
+.global-movements-filter-actions,
+.global-movements-filter-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.global-movements-actions {
+  flex: 0 0 auto;
 }
 
 .global-movements-panel button {
@@ -5627,8 +5648,39 @@ input::placeholder {
   cursor: pointer;
 }
 
+.global-movements-panel button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 .global-movements-panel button:hover:not(:disabled) {
   background: #37463c;
+}
+
+.global-movements-actions button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.global-movements-actions svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.global-movements-filter-trigger[aria-pressed="true"] {
+  border-color: #52df85;
+  color: #a9f2c4;
 }
 
 .global-movements-close {
@@ -5637,6 +5689,128 @@ input::placeholder {
   padding: 0 !important;
   font-size: 20px !important;
   line-height: 1;
+}
+
+.global-movements-filter {
+  position: absolute;
+  z-index: 2;
+  top: 90px;
+  right: 8px;
+  display: grid;
+  box-sizing: border-box;
+  width: min(280px, calc(100% - 16px));
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #46584c;
+  border-radius: 12px;
+  background: #1d2923;
+  box-shadow: 0 12px 30px rgb(0 0 0 / 55%);
+}
+
+.global-movements-filter[hidden] {
+  display: none;
+}
+
+.global-movements-filter-header {
+  justify-content: space-between;
+}
+
+.global-movements-filter-header strong {
+  color: #edf5ef;
+  font-size: 13px;
+}
+
+.global-movements-filter-close {
+  flex: 0 0 26px;
+  width: 26px;
+  min-height: 26px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  color: #a9b8af !important;
+  background: transparent !important;
+  font-size: 20px !important;
+  line-height: 1;
+}
+
+.global-movements-filter-close:hover {
+  color: #ffffff !important;
+}
+
+.global-movements-filter label {
+  display: grid;
+  gap: 6px;
+  color: #c4d2c8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.global-movements-amount-input {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  overflow: hidden;
+  border: 1px solid #506356;
+  border-radius: 8px;
+  background: #121a16;
+}
+
+.global-movements-amount-input:focus-within {
+  border-color: #52df85;
+  box-shadow: 0 0 0 2px rgb(82 223 133 / 18%);
+}
+
+.global-movements-amount-input > span {
+  padding-left: 11px;
+  color: #9eadaa;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.global-movements-filter input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px 7px 5px;
+  border: 0;
+  outline: 0;
+  color: #e9edef;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.global-movements-filter input::placeholder {
+  color: #77857c;
+}
+
+.global-movements-filter-status {
+  margin: 0;
+  color: #ff9a9f;
+  font-size: 11px;
+}
+
+.global-movements-filter-actions {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.global-movements-filter-actions button[type="submit"] {
+  flex: 1 1 auto;
+  border-color: #299956;
+  color: #102018;
+  background: #52df85;
+}
+
+.global-movements-filter-actions button[type="submit"]:hover:not(:disabled) {
+  background: #78e99f;
+}
+
+.global-movements-filter-actions button[type="button"] {
+  padding-right: 8px;
+  padding-left: 8px;
+  color: #c4d2c8;
+  background: transparent;
 }
 
 .global-movements-list {

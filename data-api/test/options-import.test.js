@@ -225,6 +225,51 @@ test("legacy suffix options normalize comma-separated letters and reject conflic
   );
 });
 
+test("platform availability defaults to both platforms and allows Caja to map only active platforms", async () => {
+  const defaults = createOptionsContext({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(defaults.elements.get("#ganamosEnabled").checked, true);
+  assert.equal(defaults.elements.get("#multiPanelEnabled").checked, true);
+
+  const { context, elements, handlers } = createOptionsContext({
+    enabledPlatforms: { ganamos: true, multipanel: false }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(elements.get("#ganamosEnabled").checked, true);
+  assert.equal(elements.get("#multiPanelEnabled").checked, false);
+  assert.throws(
+    () => vm.runInContext(
+      'validateEnabledPlatforms({ ganamos: false, multipanel: false })',
+      context
+    ),
+    /Dejá al menos una plataforma habilitada/
+  );
+
+  elements.get("#role").value = "standalone";
+  elements.get("#ganamosUserId").value = "38175478";
+  elements.get("#ganamosSuffix").value = "f";
+  elements.get("#multiPanelSuffix").value = "y";
+  elements.get("#defaultWithdrawalLimit").value = "150000";
+  elements.get("#statusRedAlertIntervalSeconds").value = "0";
+  await handlers.get("#settings:submit")({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(vm.runInContext(
+    "JSON.stringify(mockStorage.enabledPlatforms)",
+    context
+  )), { ganamos: true, multipanel: false });
+
+  vm.runInContext(`updateCajaSyncStatus(${JSON.stringify({
+    syncBonuses: false,
+    syncChips: true,
+    environment: {
+      supabaseUrl: "https://caja.example",
+      anonKey: "public-key",
+      boxId: 1,
+      platforms: { ganamosId: 2, multipanelId: null }
+    }
+  })})`, context);
+  assert.match(elements.get("#cajaSyncStatus").textContent, /habilitada para esta conexión/);
+});
+
 test("agent balance alert thresholds load, save, and reject unordered values", async () => {
   const { context, elements, handlers } = createOptionsContext({
     agentBalanceThresholds: {
