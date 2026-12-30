@@ -7,9 +7,9 @@
   const MAX_STATUS_RED_ALERT_INTERVAL_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000);
   const DEFAULT_STATUS_AGE_COLOR_PRESET = "1h";
   const STATUS_AGE_COLOR_PRESETS = {
-    "30m": { orangeMinutes: 25, redMinutes: 35 },
-    "1h": { orangeMinutes: 55, redMinutes: 70 },
-    "2h": { orangeMinutes: 110, redMinutes: 130 },
+    "30m": { orangeMinutes: 25, redMinutes: 30 },
+    "1h": { orangeMinutes: 55, redMinutes: 60 },
+    "2h": { orangeMinutes: 110, redMinutes: 120 },
     off: null
   };
   const STATUS_UPDATE_RECOVERY_KEY = "statusUpdateRecovery";

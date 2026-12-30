@@ -198,6 +198,7 @@ function getCachedPlatformBalance(platform, loader, { force = false } = {}) {
   return request;
 }
 let profileRuntimeStatePromise = null;
+let enabledPlatformsLoadPromise = null;
 let dataProfileSelectorPromise = null;
 const extensionStateOnChanged = {
   addListener(listener) {
@@ -376,9 +377,18 @@ function validateEnabledPlatforms(value) {
 }
 
 async function readEnabledPlatforms() {
-  const stored = await getExtensionState(ENABLED_PLATFORMS_KEY);
-  const value = stored[ENABLED_PLATFORMS_KEY];
-  return !Object.hasOwn(stored, ENABLED_PLATFORMS_KEY)
+  if (!loadedProfileStateKeys.has(ENABLED_PLATFORMS_KEY)) {
+    if (!enabledPlatformsLoadPromise) {
+      enabledPlatformsLoadPromise = getExtensionState(ENABLED_PLATFORMS_KEY)
+        .finally(() => {
+          enabledPlatformsLoadPromise = null;
+        });
+    }
+    await enabledPlatformsLoadPromise;
+  }
+
+  const value = extensionStateCache[ENABLED_PLATFORMS_KEY];
+  return !Object.hasOwn(extensionStateCache, ENABLED_PLATFORMS_KEY)
     ? { ganamos: true, multipanel: true }
     : validateEnabledPlatforms(value);
 }
@@ -2152,6 +2162,7 @@ function isValidActiveBonusConfig(config) {
   if (config === null) return true;
   if (!config || typeof config !== "object" || typeof config.enabled !== "boolean") return false;
   if (config.copyBonus !== undefined && typeof config.copyBonus !== "boolean") return false;
+  if (config.autoWrite !== undefined && typeof config.autoWrite !== "boolean") return false;
   if (config.syncCajaBonuses !== undefined && typeof config.syncCajaBonuses !== "boolean") return false;
   if (config.syncCajaChips !== undefined && typeof config.syncCajaChips !== "boolean") return false;
   if (config.invertDepositButtons !== undefined &&

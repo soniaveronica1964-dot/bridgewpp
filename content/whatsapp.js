@@ -57,6 +57,41 @@
   const cajaAgentSyncErrors = new Set();
   const cajaRemoteSyncWarnings = new Set();
   const ACTIVE_BONUS_TYPES = ["none", "simple", "double", "specific", "special", "mysterious"];
+  const AUTO_WRITE_MESSAGE_PRESETS = [
+    // Simples
+    { word: "C4rgado", ending: "" },
+    { word: "Cargad0", ending: "" },
+    { word: "C4rgad0", ending: "" },
+    { word: "Cargado", ending: "" },
+
+    // Con exclamación
+    { word: "C4rgado", ending: "!" },
+    { word: "Cargad0", ending: "!" },
+    { word: "C4rgad0", ending: "!" },
+    { word: "Cargado", ending: "!" },
+
+    // Con emojis
+    { word: "C4rgado", ending: " 😊" },
+    { word: "Cargad0", ending: " 🥰" },
+    { word: "C4rgad0", ending: " 💖" },
+    { word: "C4rgado", ending: " ✨" },
+    { word: "Cargad0", ending: " ❤️" },
+    { word: "C4rgad0", ending: " 😘" },
+    { word: "C4rgado", ending: "! 💕" },
+    { word: "Cargad0", ending: "! 😊" },
+
+    // Signos al principio
+    { word: "C4rgado", ending: "!!" },
+    { word: "Cargad0", ending: "! ✨" },
+    { word: "C4rgad0", ending: "!! 🥰" },
+    { word: "C4rgado", ending: " 💗" },
+
+    // Variaciones naturales
+    { word: "Cargado", ending: "! 💖" },
+    { word: "C4rgad0", ending: " ❤️" },
+    { word: "Cargad0", ending: "! 💕" },
+    { word: "C4rgado", ending: " 🥰" }
+  ];
   const STATUS_AGE_COLOR_PRESETS = ["30m", "1h", "2h", "off"];
   const MYSTERIOUS_BONUS_WEIGHTS = [
     [15, 2],
@@ -2667,6 +2702,7 @@
     if (!config || typeof config !== "object" ||
       typeof config.enabled !== "boolean" || !ACTIVE_BONUS_TYPES.includes(config.type)) return null;
     if (config.copyBonus !== undefined && typeof config.copyBonus !== "boolean") return null;
+    if (config.autoWrite !== undefined && typeof config.autoWrite !== "boolean") return null;
     if (config.syncCajaBonuses !== undefined && typeof config.syncCajaBonuses !== "boolean") return null;
     if (config.syncCajaChips !== undefined && typeof config.syncCajaChips !== "boolean") return null;
     if (config.invertDepositButtons !== undefined &&
@@ -3988,6 +4024,42 @@
       data: value || null
     }));
     field.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function setWhatsAppComposerText(value) {
+    const composerSelectors = [
+      '[data-testid="conversation-compose-box-input"]',
+      'footer [contenteditable="true"][role="textbox"]',
+      'footer [contenteditable="true"][data-tab]',
+      'footer [contenteditable="true"]'
+    ];
+    const composer = composerSelectors
+      .flatMap((selector) => [...document.querySelectorAll(selector)])
+      .find((field) => field?.isContentEditable && isVisible(field));
+    if (!composer) {
+      throw new Error("No se encontró el campo de texto del chat de WhatsApp.");
+    }
+
+    composer.focus();
+    composer.textContent = value;
+    composer.dispatchEvent(new InputEvent("input", {
+      bubbles: true,
+      inputType: "insertText",
+      data: value
+    }));
+    composer.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function createAutoWriteMessage({ bonusPercent, advertisingDeposit }) {
+    const preset = AUTO_WRITE_MESSAGE_PRESETS[
+      Math.floor(Math.random() * AUTO_WRITE_MESSAGE_PRESETS.length)
+    ];
+    const bonusText = advertisingDeposit
+      ? " con bono de bienvenida"
+      : Number.isFinite(bonusPercent) && bonusPercent > 0
+        ? ` con el ${formatBalance(bonusPercent, 4)}%`
+        : "";
+    return `${preset.word}${bonusText}${preset.ending}`;
   }
 
   async function loadMarkUnreadSettingIfNeeded() {
@@ -6378,7 +6450,7 @@
     };
     const bonusName = enabled ? bonusNames[config.type] : "Sin bono";
     host.dataset.bonusType = enabled ? config.type : "none";
-    host.dataset.copyBonus = String(config?.copyBonus === true);
+    host.dataset.autoWrite = String(config?.autoWrite === true);
     host.dataset.invertDepositButtons = String(config?.invertDepositButtons === true);
     host.dataset.activeAdvertising = String(config?.activeAdvertising === true);
     host.dataset.markUnreadAfterStatusUpdate = String(
@@ -6823,9 +6895,9 @@
     };
     const bonusSettings = document.createElement("div");
     bonusSettings.className = "active-bonus-settings";
-    const { label: copyBonusLabel, input: copyBonusInput } =
-      createBonusSettingToggle("Copiar Bono", savedConfig?.copyBonus === true);
-    copyBonusLabel.classList.add("active-bonus-setting-toggle--copy");
+    const { label: autoWriteLabel, input: autoWriteInput } =
+      createBonusSettingToggle("Autoescritura", savedConfig?.autoWrite === true);
+    autoWriteLabel.classList.add("active-bonus-setting-toggle--auto-write");
     const { label: invertDepositButtonsLabel, input: invertDepositButtonsInput } =
       createBonusSettingToggle("Invertir B. Dep.", savedConfig?.invertDepositButtons === true);
     invertDepositButtonsLabel.classList.add("active-bonus-setting-toggle--invert");
@@ -6887,7 +6959,7 @@
       advertisingSetting,
       markUnreadLabel,
       mouseSideButtonsLabel,
-      copyBonusLabel,
+      autoWriteLabel,
       invertDepositButtonsLabel
     );
     let selectedStatusAgeColorPreset = savedConfig?.statusAgeColorPreset || "1h";
@@ -6901,9 +6973,9 @@
     statusAgeColorButtons.setAttribute("role", "group");
     statusAgeColorButtons.setAttribute("aria-label", "Umbrales de color del temporizador de Estados");
     const statusAgeColorOptions = [
-      ["30m", "30m", "Naranja a los 25 min y rojo a los 35 min."],
-      ["1h", "1h", "Naranja a los 55 min y rojo a los 70 min."],
-      ["2h", "2h", "Naranja a los 110 min y rojo a los 130 min."],
+      ["30m", "30m", "Naranja a los 25 min y rojo a los 30 min."],
+      ["1h", "1h", "Naranja a los 55 min y rojo a los 60 min."],
+      ["2h", "2h", "Naranja a los 110 min y rojo a los 120 min."],
       ["off", "Desactivado", "Mantiene el temporizador sin colorear el botón ni mostrar destellos."]
     ];
     const statusAgeColorPresetButtons = [];
@@ -7148,7 +7220,8 @@
       const config = {
         enabled: selectedType !== "none",
         type: selectedType,
-        copyBonus: copyBonusInput.checked,
+        copyBonus: savedConfig?.copyBonus === true,
+        autoWrite: autoWriteInput.checked,
         invertDepositButtons: invertDepositButtonsInput.checked,
         markUnreadAfterStatusUpdate: markUnreadInput.checked,
         statusAgeColorPreset: selectedStatusAgeColorPreset,
@@ -7351,7 +7424,7 @@
         "M12 2a7 7 0 0 0-7 7v6a7 7 0 0 0 14 0V9a7 7 0 0 0-7-7Z",
         "M12 2v7"
       ]),
-      createIndicator("copy", "Copiar Bono", [
+      createIndicator("auto-write", "Autoescritura", [
         "M8 8V4a2 2 0 0 1 2-2h9l3 3v13a2 2 0 0 1-2 2h-4",
         "M3 8h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z"
       ]),
@@ -13411,8 +13484,7 @@
     let refreshAccumulatedWithdrawalFields = async () => {};
     const shouldLazyLoadActiveBonusConfig = operation === "deposit" &&
       !advertisingDeposit &&
-      !skipAutomaticBonus &&
-      depositButtonRole !== "compact";
+      (!skipAutomaticBonus || depositButtonRole === "compact");
     if (operation === "deposit") {
       if (depositButtonRole === "compact") {
         activeBonusConfig = null;
@@ -13445,9 +13517,10 @@
               showToast(host, getPlatformUsername(selectedPlatform), "No se pudo cargar el bono activo para este depósito.", "error");
               return;
             }
-            if (operation === "deposit" && !advertisingDeposit && depositButtonRole) {
+            if (operation === "deposit" && !advertisingDeposit &&
+              depositButtonRole === "main") {
               skipAutomaticBonus = bonusDisabled ||
-                Boolean(activeBonusConfig?.invertDepositButtons) === (depositButtonRole === "main");
+                Boolean(activeBonusConfig?.invertDepositButtons);
             }
             if (advertisingDeposit &&
               (!activeBonusConfig?.activeAdvertising ||
@@ -14248,6 +14321,12 @@
         return;
       }
       const bonusValue = bonus?.enabled ? Number(bonus.value) : 0;
+      const configuredBonusPercent = numericInputValue(bonusPercentInput);
+      const autoWriteBonusPercent = bonusValue > 0 && amountValue > 0
+        ? configuredBonusPercent > 0
+          ? configuredBonusPercent
+          : bonusValue / amountValue * 100
+        : null;
       if (operation === "withdrawal" && recoveryBonusValue > amountValue) {
         showToast(
           host,
@@ -14343,6 +14422,30 @@
           const bonusSummary = `$${formatCurrency(bonusValue)}`;
           const pendingVerification = operation === "deposit" &&
             response.verification?.status !== "verified";
+          if (operation === "deposit" && activeBonusConfig?.autoWrite === true &&
+            !pendingVerification) {
+            try {
+              if (host.dataset.accounts !== openedAccountsKey) {
+                throw new Error("El chat cambió antes de completar la operación.");
+              }
+              setWhatsAppComposerText(createAutoWriteMessage({
+                bonusPercent: autoWriteBonusPercent,
+                advertisingDeposit
+              }));
+            } catch (error) {
+              console.error(
+                "[Ganamos balance extension] La carga se completó, pero no se pudo escribir en el chat.",
+                error
+              );
+              showToast(
+                host,
+                username,
+                `La carga se completó, pero no se pudo escribir «cargado» en WhatsApp: ${error.message}`,
+                "error",
+                `auto-write:${openedAccountsKey}`
+              );
+            }
+          }
           if (accumulatedBonusReservation && !pendingVerification) {
             try {
               await finishUserAccumulatedBonusReservation(

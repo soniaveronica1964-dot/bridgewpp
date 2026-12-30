@@ -941,7 +941,7 @@
   background: #00c781;
 }
 
-.active-bonus-indicator--copy,
+.active-bonus-indicator--auto-write,
 .active-bonus-indicator--invert,
 .active-bonus-indicator--unread,
 .active-bonus-indicator--mouse {
@@ -959,7 +959,7 @@
   stroke-width: 1.8;
 }
 
-:host([data-copy-bonus="true"]) .active-bonus-indicator--copy {
+:host([data-auto-write="true"]) .active-bonus-indicator--auto-write {
   color: #00c781;
 }
 
@@ -1652,7 +1652,7 @@
   line-height: 1.4;
 }
 
-.active-bonus-dialog .active-bonus-setting-toggle--copy {
+.active-bonus-dialog .active-bonus-setting-toggle--auto-write {
   border: 2px solid #20b986;
 }
 
