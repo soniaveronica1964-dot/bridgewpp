@@ -58,39 +58,93 @@
   const cajaRemoteSyncWarnings = new Set();
   const ACTIVE_BONUS_TYPES = ["none", "simple", "double", "specific", "special", "mysterious"];
   const AUTO_WRITE_MESSAGE_PRESETS = [
-    // Simples
-    { word: "C4rgado", ending: "" },
-    { word: "Cargad0", ending: "" },
-    { word: "C4rgad0", ending: "" },
-    { word: "Cargado", ending: "" },
-
     // Con exclamación
-    { word: "C4rgado", ending: "!" },
-    { word: "Cargad0", ending: "!" },
-    { word: "C4rgad0", ending: "!" },
-    { word: "Cargado", ending: "!" },
+    { word: "¡C4rgado", ending: "!" },
+    { word: "¡Cargad0", ending: "!" },
+    { word: "¡C4rgad0", ending: "!" },
+    { word: "¡Cargado", ending: "!" },
+    { word: "¡¡Cargado", ending: "!!" },
+    { word: "¡¡C4rgado", ending: "!!" },
+    { word: "¡¡Cargad0", ending: "!!" },
+    { word: "¡¡C4rgad0", ending: "!!" },
 
-    // Con emojis
+    // Con emojis positivos
     { word: "C4rgado", ending: " 😊" },
     { word: "Cargad0", ending: " 🥰" },
     { word: "C4rgad0", ending: " 💖" },
     { word: "C4rgado", ending: " ✨" },
     { word: "Cargad0", ending: " ❤️" },
     { word: "C4rgad0", ending: " 😘" },
-    { word: "C4rgado", ending: "! 💕" },
-    { word: "Cargad0", ending: "! 😊" },
-
-    // Signos al principio
-    { word: "C4rgado", ending: "!!" },
-    { word: "Cargad0", ending: "! ✨" },
-    { word: "C4rgad0", ending: "!! 🥰" },
+    { word: "Cargado", ending: " 💕" },
+    { word: "C4rgado", ending: " 😍" },
+    { word: "Cargad0", ending: " 🌟" },
+    { word: "C4rgad0", ending: " 🫶" },
+    { word: "Cargado", ending: " 😁" },
     { word: "C4rgado", ending: " 💗" },
+    { word: "Cargad0", ending: " 💞" },
+    { word: "C4rgad0", ending: " 🌸" },
+    { word: "Cargado", ending: " 🤩" },
+    { word: "C4rgado", ending: " 🙌🏻" },
+    { word: "Cargad0", ending: " 💓" },
+    { word: "C4rgad0", ending: " 😇" },
+    { word: "Cargado", ending: " ☺️" },
+    { word: "C4rgado", ending: " 🥳" },
+
+    // Exclamaciones con emojis
+    { word: "¡C4rgado", ending: "! 💕" },
+    { word: "¡Cargad0", ending: "! 😊" },
+    { word: "¡C4rgad0", ending: "! 🥰" },
+    { word: "¡Cargado", ending: "! ✨" },
+    { word: "¡C4rgado", ending: "! ❤️" },
+    { word: "¡Cargad0", ending: "! 😘" },
+    { word: "¡C4rgad0", ending: "! 💖" },
+    { word: "¡Cargado", ending: "! 🍀" },
+    { word: "¡C4rgado", ending: "! 🤗" },
+    { word: "¡Cargad0", ending: "! 😍" },
+    { word: "¡¡C4rgado", ending: "!! 💗" },
+    { word: "¡¡Cargad0", ending: "!! 🥳" },
+    { word: "¡¡C4rgad0", ending: "!! ✨" },
+    { word: "¡¡Cargado", ending: "!! 💕" },
+
+    // Emojis al principio
+    { word: "😊 C4rgado", ending: "" },
+    { word: "🥰 Cargad0", ending: "" },
+    { word: "💖 C4rgad0", ending: "" },
+    { word: "✨ Cargado", ending: "" },
+    { word: "❤️ C4rgado", ending: "" },
+    { word: "😘 Cargad0", ending: "" },
+    { word: "💕 ¡C4rgado", ending: "!" },
+    { word: "🌸 Cargad0", ending: "" },
+    { word: "🫶 C4rgad0", ending: "" },
+    { word: "😍 ¡Cargado", ending: "!" },
 
     // Variaciones naturales
-    { word: "Cargado", ending: "! 💖" },
-    { word: "C4rgad0", ending: " ❤️" },
-    { word: "Cargad0", ending: "! 💕" },
-    { word: "C4rgado", ending: " 🥰" }
+    { word: "Cargado", ending: "!" },
+    { word: "C4rgado", ending: "!" },
+    { word: "Cargad0", ending: "!" },
+    { word: "C4rgad0", ending: "!" },
+    { word: "Cargadooo", ending: " 😍" },
+    { word: "C4rgadooo", ending: " 💖" },
+    { word: "Cargad0oo", ending: " 🥰" },
+    { word: "Cargado", ending: " ☺️❤️" },
+    { word: "C4rgado", ending: " ✨💕" },
+    { word: "Cargad0", ending: " 🥰💖" },
+    { word: "C4rgad0", ending: " 😘❤️" },
+
+    // Con emojis de suerte y celebración
+    { word: "C4rgado", ending: " 🍀" },
+    { word: "Cargad0", ending: " 💪🏻" },
+    { word: "C4rgad0", ending: " 🤗" },
+    { word: "Cargado", ending: " 🎉" },
+    { word: "C4rgado", ending: " 🤑" },
+    { word: "Cargad0", ending: " 💸" },
+    { word: "C4rgad0", ending: " 🥂" },
+    { word: "¡Cargado", ending: "! 🍀" },
+    { word: "¡C4rgado", ending: "! 🎉" },
+    { word: "¡Cargad0", ending: "! 💸" },
+    { word: "¡C4rgad0", ending: "! 🤑" },
+    { word: "¡¡Cargado", ending: "!! 🍀" },
+    { word: "¡¡C4rgad0", ending: "!! 🎊" }
   ];
   const STATUS_AGE_COLOR_PRESETS = ["30m", "1h", "2h", "off"];
   const MYSTERIOUS_BONUS_WEIGHTS = [
@@ -4419,6 +4473,22 @@
         return "Usuario sin identificar";
       }
     };
+    const movementMatchesProfileSuffix = movement => {
+      const username = movementUsername(movement);
+      if (typeof username !== "string" || !username.trim()) return false;
+      const normalizedUsername = username.trim().toLocaleLowerCase();
+      const platform = movement.platform || movement.fromPlatform;
+      const platforms = SUPPORTED_PLATFORMS.includes(platform)
+        ? [platform]
+        : SUPPORTED_PLATFORMS;
+      const suffixes = platforms.flatMap((candidate) => [
+        platformSuffixes[candidate],
+        ...legacyPlatformSuffixes[candidate]
+      ]);
+      return suffixes.some((suffix) =>
+        normalizedUsername.length > suffix.length &&
+        normalizedUsername.endsWith(suffix));
+    };
     const createMovementItem = movement => {
       const item = document.createElement("article");
       item.className = "global-movement-item";
@@ -4519,7 +4589,9 @@
           }
           const page = await stateStorage.getMovements(filters);
           for (const movement of page) {
-            if (movementMatchesAmount(movement)) list.append(createMovementItem(movement));
+            if (movementMatchesProfileSuffix(movement) && movementMatchesAmount(movement)) {
+              list.append(createMovementItem(movement));
+            }
           }
           const lastMovement = page[page.length - 1];
           if (lastMovement && (lastMovement.timestamp == null ||
@@ -4531,13 +4603,12 @@
             };
           } else cursor = null;
           hasMore = page.length === pageSize && Boolean(cursor);
-        } while (amountFilterValue !== null && hasMore &&
-          list.childElementCount - initialCount < pageSize);
+        } while (hasMore && list.childElementCount - initialCount < pageSize);
         loadedOnce = true;
         status.textContent = list.childElementCount
           ? hasMore ? "Desplazate hacia abajo para cargar más." : "No hay más movimientos."
           : amountFilterValue === null
-            ? "No hay movimientos registrados."
+            ? "No hay movimientos de usuarios con los sufijos configurados."
             : `No hay movimientos que coincidan con $${formatBalance(amountFilterValue)}.`;
       } catch (error) {
         console.error("[Ganamos balance extension] No se pudieron cargar los movimientos globales.", error);
