@@ -1185,7 +1185,6 @@
       ? "multipanel"
       : "ganamos";
     const accounts = [firstPlatform, firstPlatform === "ganamos" ? "multipanel" : "ganamos"]
-      .filter((platform) => isPlatformEnabled(platform))
       .flatMap((platform) => usernames[platform]
         ? [{ platform, username: usernames[platform] }]
         : []);
@@ -1203,8 +1202,12 @@
 
   function getUserPreferenceKeys(preferenceId, setting, legacyKeyBuilder) {
     const accounts = Array.isArray(preferenceId?.accounts) ? preferenceId.accounts : [];
+    const orderedAccounts = [
+      ...accounts.filter((account) => isPlatformEnabled(account.platform)),
+      ...accounts.filter((account) => !isPlatformEnabled(account.platform))
+    ];
     return {
-      accountKeys: accounts.map((account) => getUserAccountSettingKey(setting, account)),
+      accountKeys: orderedAccounts.map((account) => getUserAccountSettingKey(setting, account)),
       legacyKey: legacyKeyBuilder(preferenceId?.legacyId || preferenceId)
     };
   }
@@ -1316,7 +1319,7 @@
     const userAccounts = [
       ["ganamos", host.dataset.username],
       ["multipanel", host.dataset.multipanelUsername]
-    ].filter(([, username]) => username);
+    ].filter(([platform, username]) => isPlatformEnabled(platform) && username);
     if (sportBetsDisabled) {
       host.sportBetsStates = {};
       renderSportBetsCount(host);
@@ -1527,7 +1530,7 @@
 
   function getRelatedContactAccounts(contact) {
     const parsed = findPlatformUsernames(contact);
-    const accounts = getEnabledPlatformIds().flatMap((platform) => {
+    const accounts = SUPPORTED_PLATFORMS.flatMap((platform) => {
       const username = parsed[platform] || parsed.legacy[platform]?.username;
       return username && username.length <= 128
         ? [{ platform, username: username.toLowerCase() }]
@@ -1551,7 +1554,7 @@
             legacyPlatformSuffixes.multipanel.includes(suffix)
           ? "multipanel"
           : null;
-      if (platform && isPlatformEnabled(platform)) {
+      if (platform) {
         return [{
           platform,
           username: `${match[1]}${suffix}${match[3]}`.toLowerCase()
@@ -6355,12 +6358,12 @@
     const enabled = Boolean(config?.enabled && config.type !== "none" &&
       (config.type !== "specific" || isPlatformEnabled(config.platform)) &&
       (config.type !== "double" ||
-        getEnabledPlatformIds().some((platform) => isConfiguredPercent(config[platform]))));
+        getEnabledPlatformIds().some((platform) => isValidBonusPercent(config[platform]))));
     const bonusPercentages = {
       simple: `${config?.percent}%`,
       double: getEnabledPlatformIds()
         .map((platform) => config?.[platform])
-        .filter(isConfiguredPercent)
+        .filter((value) => isValidBonusPercent(value))
         .join("/") + "%",
       specific: `${config?.percent}%`,
       special: `${config?.underThreshold}/${config?.overThreshold}%`,
