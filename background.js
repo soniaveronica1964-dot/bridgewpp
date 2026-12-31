@@ -5,6 +5,7 @@ const MULTIPANEL_API_ORIGIN = "https://wallet.casinoenvivo.club";
 const MULTIPANEL_WEB_ORIGIN = "https://bo.casinoenvivo.club";
 const DEFAULT_AGENT_USER_ID = "38175478";
 const WHATSAPP_ORIGIN = "https://web.whatsapp.com";
+const WHATSAPP_SOUND_CONTENT_SETTING_PATTERN = `${WHATSAPP_ORIGIN}/*`;
 const PLATFORM_REQUEST_TIMEOUT_MS = 45_000;
 const GLOBAL_SEARCH_QUERY_MAX_LENGTH = 256;
 const DATA_HOST_NAME = "com.bridgewpp.data";
@@ -21,6 +22,9 @@ const PROFILE_RUNTIME_STATE_KEYS = [
 ];
 const HIDDEN_ADVERTISING_PROFILES_KEY = "hiddenAdvertisingProfiles";
 const STATUS_EXCLUDED_PROFILE_IDS_KEY = "statusExcludedProfileIds";
+const GLOBAL_EXTENSION_RELOAD_COMMAND_ID_KEY = "globalExtensionReloadCommandId";
+const RELOAD_WHATSAPP_TABS_ON_EXTENSION_START_KEY = "reloadWhatsAppTabsOnExtensionStart";
+const RELOAD_WHATSAPP_SOURCE_TAB_ID_KEY = "reloadWhatsAppSourceTabId";
 const MULTIPANEL_KEEPALIVE_CONFIG_KEY = "multipanelSessionKeepaliveConfig";
 const MULTIPANEL_KEEPALIVE_STATE_KEY = "multipanelSessionKeepaliveState";
 const MULTIPANEL_KEEPALIVE_LAST_MOVEMENT_KEY = "multipanelSessionKeepaliveLastMovementAt";
@@ -55,6 +59,8 @@ const sharedBalanceSyncState = { ganamos: null, multipanel: null };
 let sharedBalanceSyncRevision = 0;
 let normalTransactionInProgress = 0;
 let keepaliveOperationPromise = null;
+let pendingWhatsAppTabsReloadPromise = null;
+let globalExtensionReloadPreparation = null;
 
 function isValidSharedBalanceRecord(value) {
   return value && typeof value === "object" && value.ok === true &&
@@ -101,24 +107,44 @@ async function publishSharedBalanceState() {
   });
 }
 
-async function syncSharedBalanceState(revision, globalSearchRevision) {
+async function syncSharedBalanceState(
+  revision,
+  globalSearchRevision,
+  globalTabAudioRevision,
+  globalExtensionReloadCommandId
+) {
   const { role, token } = await getBridgeSettings();
   if (role !== "secondary" || !token) {
     throw new Error("Este perfil no está configurado como secundario.");
   }
   if (!Number.isSafeInteger(revision) || revision < 0 ||
-    !Number.isSafeInteger(globalSearchRevision) || globalSearchRevision < 0) {
+    !Number.isSafeInteger(globalSearchRevision) || globalSearchRevision < 0 ||
+    !Number.isSafeInteger(globalTabAudioRevision) || globalTabAudioRevision < 0 ||
+    typeof globalExtensionReloadCommandId !== "string" ||
+    globalExtensionReloadCommandId !== "" &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(globalExtensionReloadCommandId)) {
     throw new Error("La revisión del estado compartido del balance no es válida.");
   }
   const update = await bridgeFetch(
-    `/v1/balance-sync?revision=${revision}&globalSearchRevision=${globalSearchRevision}`,
+    `/v1/balance-sync?revision=${revision}&globalSearchRevision=${globalSearchRevision}&globalTabAudioRevision=${globalTabAudioRevision}&globalExtensionReloadCommandId=${encodeURIComponent(globalExtensionReloadCommandId)}`,
     token,
     { timeoutMs: 25_000 }
   );
   if (!update?.ok || !Number.isSafeInteger(update.revision) || update.revision < 0 ||
     !Number.isSafeInteger(update.globalSearchRevision) ||
     update.globalSearchRevision < 0 ||
-    typeof update.globalSearchChanged !== "boolean") {
+    typeof update.globalSearchChanged !== "boolean" ||
+    !Number.isSafeInteger(update.globalTabAudioRevision) ||
+    update.globalTabAudioRevision < 0 ||
+    typeof update.globalTabAudioChanged !== "boolean" ||
+    update.globalTabAudioMuted !== null &&
+      typeof update.globalTabAudioMuted !== "boolean" ||
+    update.globalExtensionReloadCommandId !== null &&
+      (typeof update.globalExtensionReloadCommandId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+          .test(update.globalExtensionReloadCommandId)) ||
+    typeof update.globalExtensionReloadChanged !== "boolean") {
     throw new Error("El puente devolvió una versión del balance compartido no válida.");
   }
   if (update.globalSearchChanged && (
@@ -127,7 +153,17 @@ async function syncSharedBalanceState(revision, globalSearchRevision) {
   )) {
     throw new Error("El puente devolvió una orden de búsqueda global no válida.");
   }
-  if (!update.changed && !update.globalSearchChanged) return update;
+  if (update.globalTabAudioChanged && (
+    update.globalTabAudioRevision <= globalTabAudioRevision ||
+    typeof update.globalTabAudioMuted !== "boolean"
+  )) {
+    throw new Error("El puente devolvió una orden de audio global no válida.");
+  }
+  if (update.globalExtensionReloadChanged &&
+    (!update.globalExtensionReloadCommandId ||
+      update.globalExtensionReloadCommandId === globalExtensionReloadCommandId)) {
+    throw new Error("El puente devolvió una orden de recarga global no válida.");
+  }
   if (!update.changed) return update;
   if (!update.state || typeof update.state !== "object" || Array.isArray(update.state)) {
     throw new Error("El puente devolvió un estado compartido del balance inválido.");
@@ -2153,6 +2189,265 @@ function isStateStorageSender(sender) {
   return sender.url === chrome.runtime.getURL("options.html");
 }
 
+async function setWhatsAppTabsMuted(muted, sourceTab) {
+  if (typeof muted !== "boolean") {
+    throw new Error("El estado de audio de WhatsApp no es válido.");
+  }
+  const tabs = await chrome.tabs.query({});
+  const targetsById = new Map(tabs
+    .filter((tab) => typeof tab.id === "number" &&
+      getSenderOrigin({ url: tab.url || tab.pendingUrl }) === WHATSAPP_ORIGIN)
+    .map((tab) => [tab.id, tab]));
+  if (typeof sourceTab?.id === "number" &&
+    getSenderOrigin({ url: sourceTab.url || sourceTab.pendingUrl }) === WHATSAPP_ORIGIN &&
+    !targetsById.has(sourceTab.id)) {
+    targetsById.set(sourceTab.id, sourceTab);
+  }
+  const targets = [...targetsById.values()];
+  if (!targets.length) {
+    throw new Error("No se encontraron pestañas de WhatsApp Web para actualizar.");
+  }
+  const results = await Promise.allSettled(targets.map(async (tab) => {
+    const updated = await chrome.tabs.update(tab.id, { muted });
+    if (updated.mutedInfo?.muted !== muted) {
+      throw new Error("Chrome no confirmó el estado solicitado.");
+    }
+    return updated;
+  }));
+  const failures = results
+    .map((result, index) => ({ result, tab: targets[index] }))
+    .filter(({ result }) => result.status === "rejected");
+  if (failures.length) {
+    const details = failures
+      .map(({ result, tab }) =>
+        `${tab.title || tab.url || `pestaña ${tab.id}`}: ${result.reason?.message || "error desconocido"}`)
+      .join("; ");
+    throw new Error(
+      `No se pudo actualizar el audio en ${failures.length} de ${targets.length} pestañas de WhatsApp: ${details}`
+    );
+  }
+  return { updatedTabs: targets.length };
+}
+
+function getWhatsAppSoundContentSetting() {
+  const soundSetting = chrome.contentSettings?.sound;
+  if (!soundSetting) {
+    throw new Error("Chrome no ofrece el permiso de sonido del sitio en esta versión.");
+  }
+  return soundSetting;
+}
+
+async function getWhatsAppAudioStatus(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  const tabMuted = tab.mutedInfo?.muted;
+  if (typeof tabMuted !== "boolean") {
+    throw new Error("Chrome no devolvió el estado de silencio de la pestaña.");
+  }
+  try {
+    const soundSetting = await getWhatsAppSoundContentSetting().get({
+      primaryUrl: WHATSAPP_ORIGIN
+    });
+    if (!["allow", "block"].includes(soundSetting.setting)) {
+      throw new Error("Chrome devolvió un permiso de sonido de WhatsApp no válido.");
+    }
+    const soundPermissionMuted = soundSetting.setting === "block";
+    return {
+      muted: tabMuted || soundPermissionMuted,
+      soundPermissionMuted,
+      soundPermissionError: ""
+    };
+  } catch (error) {
+    return {
+      muted: tabMuted,
+      soundPermissionMuted: null,
+      soundPermissionError: error.message ||
+        "No se pudo consultar el permiso de sonido de WhatsApp."
+    };
+  }
+}
+
+async function setWhatsAppSoundPermission(muted) {
+  const soundSetting = getWhatsAppSoundContentSetting();
+  const setting = muted ? "block" : "allow";
+  await soundSetting.set({
+    primaryPattern: WHATSAPP_SOUND_CONTENT_SETTING_PATTERN,
+    setting,
+    scope: "regular"
+  });
+  const currentSetting = await soundSetting.get({ primaryUrl: WHATSAPP_ORIGIN });
+  if (currentSetting.setting !== setting) {
+    throw new Error("Chrome no confirmó el permiso de sonido solicitado para WhatsApp.");
+  }
+}
+
+async function setWhatsAppAudioState(muted, sourceTab) {
+  const errors = [];
+  try {
+    await setWhatsAppTabsMuted(muted, sourceTab);
+  } catch (error) {
+    errors.push(`Silencio de pestañas: ${error.message || "error desconocido"}`);
+  }
+  try {
+    await setWhatsAppSoundPermission(muted);
+  } catch (error) {
+    errors.push(`Permiso de sonido: ${error.message || "error desconocido"}`);
+  }
+  try {
+    await broadcastWhatsAppAudioState(sourceTab);
+  } catch (error) {
+    errors.push(`Indicadores de audio: ${error.message || "error desconocido"}`);
+  }
+  let status = null;
+  try {
+    status = await getWhatsAppAudioStatus(sourceTab.id);
+    if (status.soundPermissionError) errors.push(status.soundPermissionError);
+  } catch (error) {
+    errors.push(`Estado del audio: ${error.message || "error desconocido"}`);
+  }
+  return { status, errors: [...new Set(errors)] };
+}
+
+async function broadcastWhatsAppAudioState(sourceTab) {
+  const tabs = await chrome.tabs.query({});
+  const targetsById = new Map(tabs
+    .filter((tab) => typeof tab.id === "number" &&
+      getSenderOrigin({ url: tab.url || tab.pendingUrl }) === WHATSAPP_ORIGIN)
+    .map((tab) => [tab.id, tab]));
+  if (typeof sourceTab?.id === "number" &&
+    getSenderOrigin({ url: sourceTab.url || sourceTab.pendingUrl }) === WHATSAPP_ORIGIN &&
+    !targetsById.has(sourceTab.id)) {
+    targetsById.set(sourceTab.id, sourceTab);
+  }
+  const results = await Promise.allSettled([...targetsById.values()].map(async (tab) => {
+    const status = await getWhatsAppAudioStatus(tab.id);
+    await chrome.tabs.sendMessage(tab.id, {
+      type: "WHATSAPP_TAB_AUDIO_STATE",
+      muted: status.muted,
+      soundPermissionError: status.soundPermissionError
+    });
+  }));
+  const failures = results.filter((result) => result.status === "rejected");
+  if (failures.length) {
+    const details = failures
+      .map((result) => result.reason?.message || "error desconocido")
+      .join("; ");
+    console.warn(
+      `[Ganamos balance extension] No se pudo actualizar el estado de audio en ${failures.length} pestañas de WhatsApp: ${details}`
+    );
+  }
+}
+
+async function enforceWhatsAppTabMuteFromSitePermission(tabId) {
+  if (!chrome.contentSettings?.sound) return;
+  const soundSetting = await chrome.contentSettings.sound.get({
+    primaryUrl: WHATSAPP_ORIGIN
+  });
+  if (soundSetting.setting !== "block") return;
+  const tab = await chrome.tabs.get(tabId);
+  if (getSenderOrigin({ url: tab.url || tab.pendingUrl }) !== WHATSAPP_ORIGIN ||
+    tab.mutedInfo?.muted === true) return;
+  await chrome.tabs.update(tabId, { muted: true });
+}
+
+async function reloadWhatsAppTabsAfterExtensionStart() {
+  if (pendingWhatsAppTabsReloadPromise) return pendingWhatsAppTabsReloadPromise;
+  pendingWhatsAppTabsReloadPromise = (async () => {
+    const stored = await chrome.storage.local.get([
+      RELOAD_WHATSAPP_TABS_ON_EXTENSION_START_KEY,
+      RELOAD_WHATSAPP_SOURCE_TAB_ID_KEY
+    ]);
+    if (stored[RELOAD_WHATSAPP_TABS_ON_EXTENSION_START_KEY] !== true) return;
+    const tabs = await chrome.tabs.query({});
+    const targetsById = new Map(tabs.filter((tab) =>
+      typeof tab.id === "number" &&
+      getSenderOrigin({ url: tab.url || tab.pendingUrl }) === WHATSAPP_ORIGIN
+    ).map((tab) => [tab.id, tab]));
+    const sourceTabId = stored[RELOAD_WHATSAPP_SOURCE_TAB_ID_KEY];
+    if (Number.isSafeInteger(sourceTabId) && sourceTabId >= 0 &&
+      !targetsById.has(sourceTabId)) {
+      try {
+        const sourceTab = await chrome.tabs.get(sourceTabId);
+        if (getSenderOrigin({ url: sourceTab.url || sourceTab.pendingUrl }) === WHATSAPP_ORIGIN) {
+          targetsById.set(sourceTabId, sourceTab);
+        }
+      } catch (error) {
+        console.warn("[Ganamos balance extension] No se pudo recuperar la pestaña de WhatsApp que inició la recarga.", error);
+      }
+    }
+    const targets = [...targetsById.values()];
+    if (!targets.length) return;
+    const results = await Promise.allSettled(targets.map((tab) => chrome.tabs.reload(tab.id)));
+    const failures = results
+      .map((result, index) => ({ result, tab: targets[index] }))
+      .filter(({ result }) => result.status === "rejected");
+    if (failures.length) {
+      const details = failures.map(({ result, tab }) =>
+        `${tab.title || tab.url || `pestaña ${tab.id}`}: ${result.reason?.message || "error desconocido"}`)
+        .join("; ");
+      throw new Error(
+        `No se pudieron recargar ${failures.length} de ${targets.length} pestañas de WhatsApp: ${details}`
+      );
+    }
+    await chrome.storage.local.remove([
+      RELOAD_WHATSAPP_TABS_ON_EXTENSION_START_KEY,
+      RELOAD_WHATSAPP_SOURCE_TAB_ID_KEY
+    ]);
+  })();
+  try {
+    await pendingWhatsAppTabsReloadPromise;
+  } finally {
+    pendingWhatsAppTabsReloadPromise = null;
+  }
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (getSenderOrigin({ url: tab.url || tab.pendingUrl }) !== WHATSAPP_ORIGIN) return;
+  const muteInfo = changeInfo.mutedInfo;
+  const mutedByThisExtension = muteInfo?.reason === "extension" &&
+    muteInfo.extensionId === chrome.runtime.id;
+  if (typeof muteInfo?.muted === "boolean" && !mutedByThisExtension) {
+    void getWhatsAppAudioStatus(tabId)
+      .then((status) => chrome.tabs.sendMessage(tabId, {
+        type: "WHATSAPP_TAB_AUDIO_STATE",
+        muted: status.muted,
+        soundPermissionError: status.soundPermissionError
+      }))
+      .catch((error) => {
+        console.warn("[Ganamos balance extension] No se pudo actualizar el ícono de audio de WhatsApp.", error);
+      });
+  }
+  if (changeInfo.status === "complete") {
+    void enforceWhatsAppTabMuteFromSitePermission(tabId).catch((error) => {
+      console.warn("[Ganamos balance extension] No se pudo aplicar el permiso de sonido de WhatsApp a la pestaña.", error);
+    });
+    void reloadWhatsAppTabsAfterExtensionStart().catch((error) => {
+      console.error("[Ganamos balance extension] No se pudieron recargar las pestañas de WhatsApp tras actualizar la extensión.", error);
+    });
+  }
+});
+
+chrome.contentSettings?.sound?.onChange?.addListener(() => {
+  void broadcastWhatsAppAudioState(null).catch((error) => {
+    console.error("[Ganamos balance extension] No se pudo actualizar el estado de audio tras cambiar el permiso del sitio.", error);
+  });
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  void reloadWhatsAppTabsAfterExtensionStart().catch((error) => {
+    console.error("[Ganamos balance extension] No se pudieron recargar las pestañas de WhatsApp tras actualizar la extensión.", error);
+  });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void reloadWhatsAppTabsAfterExtensionStart().catch((error) => {
+    console.error("[Ganamos balance extension] No se pudieron recargar las pestañas de WhatsApp al iniciar Chrome.", error);
+  });
+});
+
+void reloadWhatsAppTabsAfterExtensionStart().catch((error) => {
+  console.error("[Ganamos balance extension] No se pudieron recargar las pestañas de WhatsApp tras actualizar la extensión.", error);
+});
+
 async function getBridgeSettings() {
   const { bridgeRole = "standalone", bridgeToken = "" } = await getProfileRuntimeState();
   return { role: bridgeRole, token: bridgeToken };
@@ -2420,10 +2715,84 @@ async function publishGlobalSearch(message) {
     timeoutMs: 10_000,
     body: command
   });
-  if (!result?.ok || !Number.isSafeInteger(result.revision) || result.revision < 1) {
+  if (!result?.ok || typeof result.commandId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(result.commandId)) {
     throw new Error(result?.error || "El puente no confirmó la orden de búsqueda global.");
   }
   return result;
+}
+
+async function publishGlobalTabAudio(muted) {
+  const { role, token } = await getBridgeSettings();
+  if (role !== "primary" || !token) {
+    throw new Error("Este perfil no está configurado como principal con Bridge.");
+  }
+  if (typeof muted !== "boolean") {
+    throw new Error("El estado de audio de WhatsApp no es válido.");
+  }
+  const result = await bridgeFetch("/v1/global-tab-audio", token, {
+    method: "POST",
+    timeoutMs: 10_000,
+    body: { muted }
+  });
+  if (!result?.ok || !Number.isSafeInteger(result.revision) || result.revision < 1) {
+    throw new Error(result?.error || "El puente no confirmó el cambio de audio de WhatsApp.");
+  }
+  return result;
+}
+
+async function publishGlobalExtensionReload() {
+  const { role, token } = await getBridgeSettings();
+  if (role !== "primary" || !token) {
+    throw new Error("Este perfil no está configurado como principal con Bridge.");
+  }
+  const result = await bridgeFetch("/v1/global-extension-reload", token, {
+    method: "POST",
+    timeoutMs: 10_000,
+    body: {}
+  });
+  if (!result?.ok || typeof result.commandId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(result.commandId)) {
+    throw new Error(result?.error || "El puente no confirmó la recarga global.");
+  }
+  return result;
+}
+
+async function prepareGlobalExtensionReload(commandId, sourceTabId) {
+  if (typeof commandId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(commandId) ||
+    !Number.isSafeInteger(sourceTabId) || sourceTabId < 0) {
+    throw new Error("El identificador de recarga global no es válido.");
+  }
+  if (globalExtensionReloadPreparation) {
+    await globalExtensionReloadPreparation;
+    return false;
+  }
+  globalExtensionReloadPreparation = (async () => {
+    const stored = await chrome.storage.local.get(GLOBAL_EXTENSION_RELOAD_COMMAND_ID_KEY);
+    const previousCommandId = stored[GLOBAL_EXTENSION_RELOAD_COMMAND_ID_KEY] ?? "";
+    if (typeof previousCommandId !== "string" ||
+      previousCommandId !== "" &&
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+          .test(previousCommandId)) {
+      throw new Error("El identificador de recarga global guardado no es válido.");
+    }
+    if (commandId === previousCommandId) return false;
+    await chrome.storage.local.set({
+      [GLOBAL_EXTENSION_RELOAD_COMMAND_ID_KEY]: commandId,
+      [RELOAD_WHATSAPP_TABS_ON_EXTENSION_START_KEY]: true,
+      [RELOAD_WHATSAPP_SOURCE_TAB_ID_KEY]: sourceTabId
+    });
+    return true;
+  })();
+  try {
+    return await globalExtensionReloadPreparation;
+  } finally {
+    globalExtensionReloadPreparation = null;
+  }
 }
 
 async function syncActiveBonusConfig(revision, profileId, profileName) {
@@ -3778,11 +4147,141 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: "Solicitud de sincronización no válida." });
       return;
     }
-    syncSharedBalanceState(message.revision, message.globalSearchRevision)
+    syncSharedBalanceState(
+      message.revision,
+      message.globalSearchRevision,
+      message.globalTabAudioRevision,
+      message.globalExtensionReloadCommandId
+    )
       .then(sendResponse)
       .catch((error) => sendResponse({
         ok: false,
         error: error.message || "No se pudo recibir el balance compartido."
+      }));
+    return true;
+  }
+
+  if (message?.type === "WHATSAPP_TAB_AUDIO_STATE_GET") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number") {
+      sendResponse({ ok: false, error: "Origen no autorizado para consultar el audio de WhatsApp." });
+      return;
+    }
+    Promise.all([getBridgeSettings(), getWhatsAppAudioStatus(sender.tab.id)])
+      .then(([{ role }, status]) => {
+        sendResponse({ ok: true, enabled: role === "primary", ...status });
+      })
+      .catch((error) => sendResponse({
+        ok: false,
+        error: error.message || "No se pudo consultar el estado de audio de WhatsApp."
+      }));
+    return true;
+  }
+
+  if (message?.type === "WHATSAPP_TAB_AUDIO_SET") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number" ||
+      typeof message.muted !== "boolean") {
+      sendResponse({ ok: false, error: "Solicitud para cambiar el audio de WhatsApp no válida." });
+      return;
+    }
+    getBridgeSettings()
+      .then(async ({ role }) => {
+        if (role !== "primary") {
+          throw new Error("Solo el perfil principal puede cambiar el audio de WhatsApp.");
+        }
+        const errors = [];
+        const localResult = await setWhatsAppAudioState(message.muted, sender.tab);
+        errors.push(...localResult.errors.map((error) => `Este perfil: ${error}`));
+        try {
+          await publishGlobalTabAudio(message.muted);
+        } catch (error) {
+          errors.push(`Perfiles secundarios: ${error.message}`);
+        }
+        const result = {
+          ok: errors.length === 0
+        };
+        if (typeof localResult.status?.muted === "boolean") {
+          result.muted = localResult.status.muted;
+        }
+        if (errors.length) result.error = errors.join(" ");
+        sendResponse(result);
+      })
+      .catch((error) => sendResponse({
+        ok: false,
+        error: error.message || "No se pudo cambiar el audio de WhatsApp."
+      }));
+    return true;
+  }
+
+  if (message?.type === "GLOBAL_TAB_AUDIO_LOCAL_APPLY") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number" ||
+      typeof message.muted !== "boolean") {
+      sendResponse({ ok: false, error: "Orden de audio global no válida." });
+      return;
+    }
+    getBridgeSettings()
+      .then(async ({ role }) => {
+        if (role !== "secondary") {
+          throw new Error("Solo un perfil secundario puede recibir esta orden del bridge.");
+        }
+        const result = await setWhatsAppAudioState(message.muted, sender.tab);
+        if (result.errors.length) throw new Error(result.errors.join(" "));
+        sendResponse({ ok: true, muted: result.status?.muted });
+      })
+      .catch((error) => sendResponse({
+        ok: false,
+        error: error.message || "No se pudo cambiar el audio de WhatsApp en este perfil."
+      }));
+    return true;
+  }
+
+  if (message?.type === "GLOBAL_EXTENSION_RELOAD_REQUEST") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number") {
+      sendResponse({ ok: false, error: "Origen no autorizado para solicitar la recarga global." });
+      return;
+    }
+    getBridgeSettings()
+      .then(async ({ role, token }) => {
+        if (role !== "primary" || !token) {
+          throw new Error("Este perfil no está configurado como principal con Bridge.");
+        }
+        const published = await publishGlobalExtensionReload();
+        const shouldReload = await prepareGlobalExtensionReload(
+          published.commandId,
+          sender.tab.id
+        );
+        sendResponse({ ok: true, commandId: published.commandId });
+        if (shouldReload) setTimeout(() => chrome.runtime.reload(), 100);
+      })
+      .catch((error) => sendResponse({
+        ok: false,
+        error: error.message || "No se pudo iniciar la recarga global."
+      }));
+    return true;
+  }
+
+  if (message?.type === "GLOBAL_EXTENSION_RELOAD_LOCAL_APPLY") {
+    if (!isWhatsAppSender(sender) || typeof sender.tab?.id !== "number" ||
+      typeof message.commandId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(message.commandId)) {
+      sendResponse({ ok: false, error: "Orden de recarga de extensión no válida." });
+      return;
+    }
+    getBridgeSettings()
+      .then(async ({ role }) => {
+        if (role !== "secondary") {
+          throw new Error("Solo un perfil secundario puede recibir esta orden del bridge.");
+        }
+        const shouldReload = await prepareGlobalExtensionReload(
+          message.commandId,
+          sender.tab.id
+        );
+        sendResponse({ ok: true, commandId: message.commandId });
+        if (shouldReload) setTimeout(() => chrome.runtime.reload(), 100);
+      })
+      .catch((error) => sendResponse({
+        ok: false,
+        error: error.message || "No se pudo recargar la extensión en este perfil."
       }));
     return true;
   }

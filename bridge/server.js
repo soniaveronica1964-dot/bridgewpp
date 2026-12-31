@@ -51,6 +51,9 @@ let sharedBalanceState = { ganamos: null, multipanel: null };
 let sharedBalanceRevision = 0;
 let globalSearchRevision = 0;
 let globalSearchCommand = null;
+let globalTabAudioRevision = 0;
+let globalTabAudioMuted = null;
+let globalExtensionReloadCommandId = null;
 const queuedRequests = [];
 const waitingPolls = [];
 const waitingBonusConfigPolls = [];
@@ -218,7 +221,12 @@ function isValidSharedBalanceState(state) {
   );
 }
 
-function getSharedBalanceUpdate(changed, globalSearchChanged) {
+function getSharedBalanceUpdate(
+  changed,
+  globalSearchChanged,
+  globalTabAudioChanged,
+  globalExtensionReloadChanged
+) {
   return {
     ok: true,
     revision: sharedBalanceRevision,
@@ -226,7 +234,12 @@ function getSharedBalanceUpdate(changed, globalSearchChanged) {
     state: sharedBalanceState,
     globalSearchRevision,
     globalSearchChanged,
-    globalSearchCommand
+    globalSearchCommand,
+    globalTabAudioRevision,
+    globalTabAudioChanged,
+    globalTabAudioMuted,
+    globalExtensionReloadCommandId,
+    globalExtensionReloadChanged
   };
 }
 
@@ -234,26 +247,37 @@ function waitForSharedBalanceState(
   response,
   origin,
   revision,
-  requestedGlobalSearchRevision
+  requestedGlobalSearchRevision,
+  requestedGlobalTabAudioRevision,
+  requestedGlobalExtensionReloadCommandId
 ) {
   const currentState = JSON.stringify(sharedBalanceState);
   if (revision < sharedBalanceRevision ||
-    requestedGlobalSearchRevision < globalSearchRevision) {
+    requestedGlobalSearchRevision < globalSearchRevision ||
+    requestedGlobalTabAudioRevision < globalTabAudioRevision ||
+    globalExtensionReloadCommandId !== null &&
+      requestedGlobalExtensionReloadCommandId !== globalExtensionReloadCommandId) {
     sendJson(response, 200, getSharedBalanceUpdate(
       revision < sharedBalanceRevision,
-      requestedGlobalSearchRevision < globalSearchRevision
+      requestedGlobalSearchRevision < globalSearchRevision,
+      requestedGlobalTabAudioRevision < globalTabAudioRevision,
+      globalExtensionReloadCommandId !== null &&
+        requestedGlobalExtensionReloadCommandId !== globalExtensionReloadCommandId
     ), origin);
     return;
   }
   const poll = {
     finish: () => sendJson(response, 200, getSharedBalanceUpdate(
       currentState !== JSON.stringify(sharedBalanceState),
-      requestedGlobalSearchRevision !== globalSearchRevision
+      requestedGlobalSearchRevision !== globalSearchRevision,
+      requestedGlobalTabAudioRevision !== globalTabAudioRevision,
+      globalExtensionReloadCommandId !== null &&
+        requestedGlobalExtensionReloadCommandId !== globalExtensionReloadCommandId
     ), origin),
     timer: setTimeout(() => {
       const index = waitingBalanceSyncPolls.indexOf(poll);
       if (index !== -1) waitingBalanceSyncPolls.splice(index, 1);
-      sendJson(response, 200, getSharedBalanceUpdate(false, false), origin);
+      sendJson(response, 200, getSharedBalanceUpdate(false, false, false, false), origin);
     }, POLL_TIMEOUT_MS)
   };
   waitingBalanceSyncPolls.push(poll);
@@ -983,11 +1007,28 @@ async function handleRequest(request, response) {
       sendJson(response, 400, { ok: false, error: "La revisión de búsqueda global no es válida." }, origin);
       return;
     }
+    const requestedGlobalTabAudioRevision =
+      Number(url.searchParams.get("globalTabAudioRevision") || 0);
+    if (!Number.isSafeInteger(requestedGlobalTabAudioRevision) ||
+      requestedGlobalTabAudioRevision < 0) {
+      sendJson(response, 400, { ok: false, error: "La revisión de audio global no es válida." }, origin);
+      return;
+    }
+    const requestedGlobalExtensionReloadCommandId =
+      url.searchParams.get("globalExtensionReloadCommandId") || "";
+    if (requestedGlobalExtensionReloadCommandId !== "" &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(requestedGlobalExtensionReloadCommandId)) {
+      sendJson(response, 400, { ok: false, error: "El identificador de recarga global no es válido." }, origin);
+      return;
+    }
     waitForSharedBalanceState(
       response,
       origin,
       revision,
-      requestedGlobalSearchRevision
+      requestedGlobalSearchRevision,
+      requestedGlobalTabAudioRevision,
+      requestedGlobalExtensionReloadCommandId
     );
     return;
   }
@@ -1088,6 +1129,59 @@ async function handleRequest(request, response) {
       poll.finish();
     }
     sendJson(response, 200, { ok: true, revision: globalSearchRevision }, origin);
+    return;
+  }
+
+  if (url.pathname === "/v1/global-tab-audio" && request.method === "POST") {
+    if (role !== "primary") {
+      sendJson(response, 403, { ok: false, error: "Solo el perfil principal puede cambiar el audio de WhatsApp." }, origin);
+      return;
+    }
+    let body;
+    try {
+      body = await readJson(request, 4096);
+    } catch (error) {
+      sendJson(response, 400, { ok: false, error: error.message }, origin);
+      return;
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).length !== 1 || typeof body.muted !== "boolean") {
+      sendJson(response, 400, { ok: false, error: "El estado de audio de WhatsApp no es válido." }, origin);
+      return;
+    }
+    globalTabAudioMuted = body.muted;
+    globalTabAudioRevision += 1;
+    for (const poll of waitingBalanceSyncPolls.splice(0)) {
+      clearTimeout(poll.timer);
+      poll.finish();
+    }
+    sendJson(response, 200, { ok: true, revision: globalTabAudioRevision }, origin);
+    return;
+  }
+
+  if (url.pathname === "/v1/global-extension-reload" && request.method === "POST") {
+    if (role !== "primary") {
+      sendJson(response, 403, { ok: false, error: "Solo el perfil principal puede iniciar una recarga global." }, origin);
+      return;
+    }
+    let body;
+    try {
+      body = await readJson(request, 4096);
+    } catch (error) {
+      sendJson(response, 400, { ok: false, error: error.message }, origin);
+      return;
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).length !== 0) {
+      sendJson(response, 400, { ok: false, error: "La solicitud de recarga global no es válida." }, origin);
+      return;
+    }
+    globalExtensionReloadCommandId = crypto.randomUUID();
+    for (const poll of waitingBalanceSyncPolls.splice(0)) {
+      clearTimeout(poll.timer);
+      poll.finish();
+    }
+    sendJson(response, 200, { ok: true, commandId: globalExtensionReloadCommandId }, origin);
     return;
   }
 

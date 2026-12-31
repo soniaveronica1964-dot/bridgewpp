@@ -55,96 +55,113 @@
   const AGENT_BALANCE_VIEWS = ["minimized", "balance", "daily", "weekly", "monthly", "total"];
   const AGENT_MOVEMENT_VIEWS = ["daily", "weekly", "monthly", "total"];
   const cajaAgentSyncErrors = new Set();
+  const contactMenuHostStyles = new WeakMap();
   const cajaRemoteSyncWarnings = new Set();
   const ACTIVE_BONUS_TYPES = ["none", "simple", "double", "specific", "special", "mysterious"];
   const AUTO_WRITE_MESSAGE_PRESETS = [
-    // Con exclamación
-    { word: "¡C4rgado", ending: "!" },
-    { word: "¡Cargad0", ending: "!" },
-    { word: "¡C4rgad0", ending: "!" },
-    { word: "¡Cargado", ending: "!" },
-    { word: "¡¡Cargado", ending: "!!" },
-    { word: "¡¡C4rgado", ending: "!!" },
-    { word: "¡¡Cargad0", ending: "!!" },
-    { word: "¡¡C4rgad0", ending: "!!" },
+      // Cargado
+      { word: "Cargado", ending: "!" },
+      { word: "C4rgado", ending: "!" },
+      { word: "Cargad0", ending: "!" },
+      { word: "C4rgad0", ending: "!" },
+      { word: "¡Cargado", ending: "!" },
+      { word: "¡C4rgado", ending: "!" },
+      { word: "¡Cargad0", ending: "!" },
+      { word: "¡C4rgad0", ending: "!" },
+      { word: "Cargadooo", ending: "!" },
+      { word: "C4rgadooo", ending: "!" },
+      { word: "Cargad0oo", ending: " 😊" },
+      { word: "C4rgad0oo", ending: " 🥰" },
+      { word: "Cargado", ending: " 😊" },
+      { word: "Cargado", ending: " 💖" },
+      { word: "Cargado", ending: " ✨" },
+      { word: "Cargado", ending: " ❤️" },
+      { word: "Cargado", ending: " 😍" },
+      { word: "C4rgado", ending: " 🫶" },
+      { word: "Cargad0", ending: " 💕" },
+      { word: "C4rgad0", ending: " 🎉" },
 
-    // Con emojis positivos
-    { word: "C4rgado", ending: " 😊" },
-    { word: "Cargad0", ending: " 🥰" },
-    { word: "C4rgad0", ending: " 💖" },
-    { word: "C4rgado", ending: " ✨" },
-    { word: "Cargad0", ending: " ❤️" },
-    { word: "C4rgad0", ending: " 😘" },
-    { word: "Cargado", ending: " 💕" },
-    { word: "C4rgado", ending: " 😍" },
-    { word: "Cargad0", ending: " 🌟" },
-    { word: "C4rgad0", ending: " 🫶" },
-    { word: "Cargado", ending: " 😁" },
-    { word: "C4rgado", ending: " 💗" },
-    { word: "Cargad0", ending: " 💞" },
-    { word: "C4rgad0", ending: " 🌸" },
-    { word: "Cargado", ending: " 🤩" },
-    { word: "C4rgado", ending: " 🙌🏻" },
-    { word: "Cargad0", ending: " 💓" },
-    { word: "C4rgad0", ending: " 😇" },
-    { word: "Cargado", ending: " ☺️" },
-    { word: "C4rgado", ending: " 🥳" },
+      // Listo
+      { word: "Listo", ending: "!" },
+      { word: "L1sto", ending: "!" },
+      { word: "¡Listo", ending: "!" },
+      { word: "¡L1sto", ending: "!" },
+      { word: "Listoo", ending: "!" },
+      { word: "L1st0", ending: "!" },
+      { word: "Listo", ending: " 😊" },
+      { word: "Listo", ending: " 💖" },
+      { word: "Listo", ending: " ✨" },
+      { word: "Listo", ending: " 🥰" },
+      { word: "L1sto", ending: " ❤️" },
+      { word: "L1st0", ending: " 😍" },
+      { word: "¡Listo", ending: "! 💕" },
+      { word: "¡L1sto", ending: "! ✨" },
 
-    // Exclamaciones con emojis
-    { word: "¡C4rgado", ending: "! 💕" },
-    { word: "¡Cargad0", ending: "! 😊" },
-    { word: "¡C4rgad0", ending: "! 🥰" },
-    { word: "¡Cargado", ending: "! ✨" },
-    { word: "¡C4rgado", ending: "! ❤️" },
-    { word: "¡Cargad0", ending: "! 😘" },
-    { word: "¡C4rgad0", ending: "! 💖" },
-    { word: "¡Cargado", ending: "! 🍀" },
-    { word: "¡C4rgado", ending: "! 🤗" },
-    { word: "¡Cargad0", ending: "! 😍" },
-    { word: "¡¡C4rgado", ending: "!! 💗" },
-    { word: "¡¡Cargad0", ending: "!! 🥳" },
-    { word: "¡¡C4rgad0", ending: "!! ✨" },
-    { word: "¡¡Cargado", ending: "!! 💕" },
+      // Acreditado
+      { word: "Acreditado", ending: "!" },
+      { word: "Acreditad0", ending: "!" },
+      { word: "Acred1tado", ending: "!" },
+      { word: "Acred1tad0", ending: "!" },
+      { word: "¡Acreditado", ending: "!" },
+      { word: "¡Acreditad0", ending: "!" },
+      { word: "¡Acred1tado", ending: "!" },
+      { word: "Acreditado", ending: " 😊" },
+      { word: "Acreditado", ending: " 💖" },
+      { word: "Acreditado", ending: " ✨" },
+      { word: "Acreditado", ending: " 🥰" },
+      { word: "Acreditad0", ending: " ❤️" },
+      { word: "Acred1tad0", ending: " 😍" },
+      { word: "¡Acreditado", ending: "! 💕" },
+      { word: "¡Acred1tado", ending: "! 🌟" },
 
-    // Emojis al principio
-    { word: "😊 C4rgado", ending: "" },
-    { word: "🥰 Cargad0", ending: "" },
-    { word: "💖 C4rgad0", ending: "" },
-    { word: "✨ Cargado", ending: "" },
-    { word: "❤️ C4rgado", ending: "" },
-    { word: "😘 Cargad0", ending: "" },
-    { word: "💕 ¡C4rgado", ending: "!" },
-    { word: "🌸 Cargad0", ending: "" },
-    { word: "🫶 C4rgad0", ending: "" },
-    { word: "😍 ¡Cargado", ending: "!" },
+      // Variaciones de carga
+      { word: "Carga lista", ending: "!" },
+      { word: "C4rga lista", ending: "!" },
+      { word: "Carga realizada", ending: "!" },
+      { word: "C4rga realizada", ending: "!" },
+      { word: "Carga completada", ending: "!" },
+      { word: "C4rga completada", ending: "!" },
+      { word: "Carga exitosa", ending: "!" },
+      { word: "C4rga exitosa", ending: "!" },
+      { word: "Carga efectuada", ending: "!" },
+      { word: "C4rga efectuada", ending: "!" },
 
-    // Variaciones naturales
-    { word: "Cargado", ending: "!" },
-    { word: "C4rgado", ending: "!" },
-    { word: "Cargad0", ending: "!" },
-    { word: "C4rgad0", ending: "!" },
-    { word: "Cargadooo", ending: " 😍" },
-    { word: "C4rgadooo", ending: " 💖" },
-    { word: "Cargad0oo", ending: " 🥰" },
-    { word: "Cargado", ending: " ☺️❤️" },
-    { word: "C4rgado", ending: " ✨💕" },
-    { word: "Cargad0", ending: " 🥰💖" },
-    { word: "C4rgad0", ending: " 😘❤️" },
+      // Fichas: siempre con números
+      { word: "F1chas cargadas", ending: "!" },
+      { word: "Fich4s cargadas", ending: "!" },
+      { word: "F1ch4s cargadas", ending: "!" },
+      { word: "F1chas acreditadas", ending: "!" },
+      { word: "Fich4s acreditadas", ending: "!" },
+      { word: "F1ch4s acreditadas", ending: "!" },
+      { word: "F1chas listas", ending: "!" },
+      { word: "Fich4s listas", ending: "!" },
+      { word: "F1ch4s listas", ending: "!" },
+      { word: "¡F1chas cargadas", ending: "!" },
+      { word: "¡Fich4s cargadas", ending: "!" },
+      { word: "¡F1ch4s acreditadas", ending: "!" },
 
-    // Con emojis de suerte y celebración
-    { word: "C4rgado", ending: " 🍀" },
-    { word: "Cargad0", ending: " 💪🏻" },
-    { word: "C4rgad0", ending: " 🤗" },
-    { word: "Cargado", ending: " 🎉" },
-    { word: "C4rgado", ending: " 🤑" },
-    { word: "Cargad0", ending: " 💸" },
-    { word: "C4rgad0", ending: " 🥂" },
-    { word: "¡Cargado", ending: "! 🍀" },
-    { word: "¡C4rgado", ending: "! 🎉" },
-    { word: "¡Cargad0", ending: "! 💸" },
-    { word: "¡C4rgad0", ending: "! 🤑" },
-    { word: "¡¡Cargado", ending: "!! 🍀" },
-    { word: "¡¡C4rgad0", ending: "!! 🎊" }
+      // Más combinaciones naturales
+      { word: "Ya quedó cargado", ending: "!" },
+      { word: "Y4 quedó cargado", ending: "!" },
+      { word: "Todo cargado", ending: "!" },
+      { word: "Todo acreditado", ending: "!" },
+      { word: "S4ldo acreditado", ending: "!" },
+      { word: "Sald0 acreditado", ending: " 💖" },
+      { word: "C4rga confirmada", ending: " 😊" },
+      { word: "C4rga completada", ending: " ✨" },
+      { word: "¡Ya está cargado", ending: "! 🥰" },
+      { word: "¡Todo acreditado", ending: "! ❤️" },
+      { word: "¡Sald0 acreditado", ending: "! 💕" },
+
+      // Emojis individuales al final
+      { word: "¡Cargado", ending: "! 🍀" },
+      { word: "¡Cargado", ending: "! 🎉" },
+      { word: "¡Cargado", ending: "! 🤑" },
+      { word: "¡Cargado", ending: "! 💸" },
+      { word: "¡Listo", ending: "! 😘" },
+      { word: "¡Listo", ending: "! 🌸" },
+      { word: "¡Acreditado", ending: "! 🤗" },
+      { word: "¡Acreditado", ending: "! 🫶" }
   ];
   const STATUS_AGE_COLOR_PRESETS = ["30m", "1h", "2h", "off"];
   const MYSTERIOUS_BONUS_WEIGHTS = [
@@ -169,6 +186,7 @@
   let archivedNavigationFromReplacement = false;
   const observedArchivedButtons = new WeakSet();
   let unreadFilterRefreshInProgress = false;
+  let chatCloseInProgress = false;
   let selectingAgentBalanceText = false;
   let selectingContactUserText = false;
   let agentBalanceLoading = false;
@@ -451,6 +469,14 @@
       markUnreadAfterStatusUpdateEnabled =
         activeBonusConfigCache?.[MARK_UNREAD_AFTER_STATUS_UPDATE_KEY] === true;
       activeBonusConfigLoaded = true;
+      if (markUnreadAfterStatusUpdateEnabled) {
+        void selectUnreadFilterAfterReload().catch((error) => {
+          console.error(
+            "[Ganamos balance extension] No se pudo activar el filtro «No leídos» después de recargar WhatsApp.",
+            error
+          );
+        });
+      }
       updatePlatformSuffixes(
         ganamosSuffix,
         multiPanelSuffix,
@@ -1119,6 +1145,271 @@
         unreadFilter
       );
       return;
+    }
+  }
+
+  function hideChatCallButtons() {
+    const title = findContactTitle();
+    if (!title || !isNormalChatOpen(title)) return;
+    const header = title.closest("header");
+    if (!header) return;
+
+    const buttons = [...header.querySelectorAll("button[aria-label]")];
+    const findButton = (labels) => buttons.find((button) =>
+      labels.includes(button.getAttribute("aria-label").trim().toLocaleLowerCase())
+    );
+    const callButtons = [
+      findButton(["videollamada", "video call"]),
+      findButton(["llamada", "llamada de voz", "voice call", "audio call", "call"])
+    ];
+    const headerActions = [
+      ...callButtons,
+      findButton(["buscar", "search"]),
+      findButton(["menú", "menu"])
+    ];
+    if (headerActions.some((button) => !button)) return;
+
+    let actionGroup = callButtons[0];
+    while (actionGroup && !headerActions.every((button) => actionGroup.contains(button))) {
+      actionGroup = actionGroup.parentElement;
+    }
+    if (!actionGroup) return;
+
+    for (const button of callButtons) {
+      let wrapper = button;
+      while (wrapper.parentElement && wrapper.parentElement !== actionGroup) {
+        wrapper = wrapper.parentElement;
+      }
+      if (wrapper.parentElement === actionGroup &&
+        wrapper.querySelectorAll("button").length === 1) {
+        setImportantStyle(wrapper, "display", "none");
+      }
+    }
+  }
+
+  function createCloseChatButton(menuButton) {
+    const button = menuButton.cloneNode(true);
+    button.type = "button";
+    button.removeAttribute("data-tab");
+    button.removeAttribute("aria-expanded");
+    button.removeAttribute("aria-haspopup");
+    button.dataset.bridgewppCloseChatButton = "true";
+    button.setAttribute("aria-label", "Cerrar chat");
+    button.title = "Cerrar chat";
+    const icon = button.querySelector("svg");
+    if (!icon) return null;
+    icon.replaceChildren();
+    icon.setAttribute("fill", "none");
+    icon.setAttribute("stroke", "currentColor");
+    icon.setAttribute("stroke-width", "2");
+    icon.setAttribute("stroke-linecap", "round");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M18 6 6 18M6 6l12 12");
+    path.setAttribute("fill", "none");
+    icon.append(path);
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void closeOpenWhatsAppChat(button);
+    });
+    return button;
+  }
+
+  async function waitForWhatsAppChatClose(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!isNormalChatCurrentlyOpen()) return true;
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+    }
+    return !isNormalChatCurrentlyOpen();
+  }
+
+  async function closeOpenWhatsAppChat(button) {
+    if (chatCloseInProgress || !isNormalChatCurrentlyOpen()) return;
+    chatCloseInProgress = true;
+    button.disabled = true;
+    button.title = "Cerrando chat...";
+    try {
+      const title = findContactTitle();
+      const chat = title?.closest("#main") || document.querySelector("#main");
+      const header = title?.closest("header");
+      const menuButton = [...(header?.querySelectorAll("button[aria-label]") || [])]
+        .find((candidate) =>
+          ["menú", "menu"].includes(
+            candidate.getAttribute("aria-label").trim().toLocaleLowerCase()
+          )
+        );
+      if (menuButton?.getAttribute("aria-expanded") === "true") menuButton.click();
+
+      const backButton = [...(chat?.querySelectorAll(
+        'button,[role="button"],[data-testid="back"]'
+      ) || [])].find((candidate) => {
+        if (!isVisible(candidate)) return false;
+        const label = [
+          candidate.getAttribute("aria-label"),
+          candidate.getAttribute("title"),
+          candidate.textContent
+        ].find((value) => typeof value === "string" && value.trim())
+          ?.replace(/\s+/g, " ").trim().toLocaleLowerCase() || "";
+        return candidate.matches('[data-testid="back"]') ||
+          /^(?:volver(?:\s+a\s+(?:chats|la lista de chats))?|back|regresar)$/i.test(label);
+      });
+      if (backButton) {
+        backButton.click();
+        if (await waitForWhatsAppChatClose(1200)) return;
+      }
+
+      const chatsButton = [...document.querySelectorAll(
+        'button,[role="button"],[role="tab"]'
+      )].find((candidate) => {
+        if (!isVisible(candidate)) return false;
+        const label = [
+          candidate.getAttribute("aria-label"),
+          candidate.getAttribute("title"),
+          candidate.textContent
+        ].find((value) => typeof value === "string" && value.trim())
+          ?.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+        return label === "chats";
+      });
+      if (chatsButton) {
+        chatsButton.click();
+        await new Promise((resolve) => window.setTimeout(resolve, 150));
+      }
+      const escapeTarget = chat || document;
+      const escapeOptions = {
+        key: "Escape",
+        code: "Escape",
+        keyCode: 27,
+        which: 27,
+        bubbles: true,
+        cancelable: true
+      };
+      escapeTarget.dispatchEvent(new KeyboardEvent("keydown", escapeOptions));
+      escapeTarget.dispatchEvent(new KeyboardEvent("keyup", escapeOptions));
+      if (!(await waitForWhatsAppChatClose(3000))) {
+        throw new Error("WhatsApp no cerró el chat.");
+      }
+    } catch (error) {
+      button.title = error.message || "No se pudo cerrar el chat.";
+      console.error("[Ganamos balance extension] No se pudo cerrar el chat de WhatsApp.", error);
+    } finally {
+      chatCloseInProgress = false;
+      if (button.isConnected) {
+        button.disabled = false;
+        if (button.title === "Cerrando chat...") button.title = "Cerrar chat";
+      }
+    }
+  }
+
+  function ensureCloseChatButton() {
+    const title = findContactTitle();
+    if (!title || !isNormalChatOpen(title)) return;
+    const header = title.closest("header");
+    if (!header) return;
+    const menuButton = [...header.querySelectorAll("button[aria-label]")].find((button) =>
+      ["menú", "menu"].includes(
+        button.getAttribute("aria-label").trim().toLocaleLowerCase()
+      )
+    );
+    const menuButtonHost = menuButton?.parentElement;
+    const insertionParent = menuButtonHost?.parentElement;
+    if (!menuButton || !menuButtonHost || !insertionParent) return;
+
+    let closeButton = header.querySelector("[data-bridgewpp-close-chat-button]");
+    if (!closeButton) closeButton = createCloseChatButton(menuButton);
+    if (!closeButton) return;
+    if (closeButton.className !== menuButton.className) {
+      closeButton.className = menuButton.className;
+    }
+    if (closeButton.parentElement !== menuButtonHost ||
+      closeButton.previousElementSibling !== menuButton) {
+      menuButton.after(closeButton);
+    }
+    const actionRow = menuButtonHost.parentElement;
+    const menuActionWrapper = actionRow?.parentElement;
+    if (!actionRow || !menuActionWrapper) return;
+    const buttonSize = 40;
+    const buttonGap = 8;
+    const actionWidth = buttonSize * 2 + buttonGap;
+    setImportantStyle(menuActionWrapper, "flex", `0 0 ${actionWidth}px`);
+    setImportantStyle(menuActionWrapper, "width", `${actionWidth}px`);
+    setImportantStyle(menuActionWrapper, "min-width", `${actionWidth}px`);
+    setImportantStyle(menuActionWrapper, "box-sizing", "border-box");
+    setImportantStyle(actionRow, "display", "flex");
+    setImportantStyle(actionRow, "flex-direction", "row");
+    setImportantStyle(actionRow, "flex-wrap", "nowrap");
+    setImportantStyle(actionRow, "align-items", "center");
+    setImportantStyle(actionRow, "gap", "0");
+    setImportantStyle(actionRow, "width", `${actionWidth}px`);
+    setImportantStyle(actionRow, "min-width", `${actionWidth}px`);
+    setImportantStyle(actionRow, "box-sizing", "border-box");
+    for (const child of actionRow.children) {
+      if (child !== menuButtonHost && !child.querySelector("button")) {
+        setImportantStyle(child, "display", "none");
+      }
+    }
+    setImportantStyle(menuButtonHost, "display", "inline-flex");
+    setImportantStyle(menuButtonHost, "flex-direction", "row");
+    setImportantStyle(menuButtonHost, "flex-wrap", "nowrap");
+    setImportantStyle(menuButtonHost, "gap", `${buttonGap}px`);
+    setImportantStyle(menuButtonHost, "flex", `0 0 ${actionWidth}px`);
+    setImportantStyle(menuButtonHost, "width", `${actionWidth}px`);
+    setImportantStyle(menuButtonHost, "height", "40px");
+    setImportantStyle(menuButtonHost, "box-sizing", "border-box");
+    setImportantStyle(menuButtonHost, "margin", "0");
+    setImportantStyle(menuButtonHost, "padding", "0");
+    for (const button of [menuButton, closeButton]) {
+      setImportantStyle(button, "flex", `0 0 ${buttonSize}px`);
+      setImportantStyle(button, "width", `${buttonSize}px`);
+      setImportantStyle(button, "height", `${buttonSize}px`);
+      setImportantStyle(button, "box-sizing", "border-box");
+      setImportantStyle(button, "margin", "0");
+      setImportantStyle(button, "padding", "0");
+    }
+  }
+
+  function syncContactPanelWithChatMenu() {
+    const host = document.getElementById(HOST_ID);
+    if (!host) return;
+    const chat = document.querySelector("#main");
+    const menuIsOpen = [...(chat?.querySelectorAll("button[aria-label]") || [])]
+      .some((button) =>
+        ["menú", "menu"].includes(
+          button.getAttribute("aria-label").trim().toLocaleLowerCase()
+        ) && button.getAttribute("aria-expanded") === "true"
+      );
+    const previousStyles = contactMenuHostStyles.get(host);
+    if (menuIsOpen) {
+      if (!previousStyles) {
+        contactMenuHostStyles.set(host, {
+          visibility: host.style.getPropertyValue("visibility"),
+          visibilityPriority: host.style.getPropertyPriority("visibility"),
+          pointerEvents: host.style.getPropertyValue("pointer-events"),
+          pointerEventsPriority: host.style.getPropertyPriority("pointer-events")
+        });
+      }
+      host.style.setProperty("visibility", "hidden", "important");
+      host.style.setProperty("pointer-events", "none", "important");
+    } else if (previousStyles) {
+      if (previousStyles.visibility) {
+        host.style.setProperty(
+          "visibility",
+          previousStyles.visibility,
+          previousStyles.visibilityPriority
+        );
+      } else {
+        host.style.removeProperty("visibility");
+      }
+      if (previousStyles.pointerEvents) {
+        host.style.setProperty(
+          "pointer-events",
+          previousStyles.pointerEvents,
+          previousStyles.pointerEventsPriority
+        );
+      } else {
+        host.style.removeProperty("pointer-events");
+      }
+      contactMenuHostStyles.delete(host);
     }
   }
 
@@ -2602,6 +2893,18 @@
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message !== "object") return false;
+    if (message.type === "WHATSAPP_TAB_AUDIO_STATE" &&
+      typeof message.muted === "boolean" &&
+      (message.soundPermissionError === undefined ||
+        typeof message.soundPermissionError === "string") &&
+      globalSearchControl) {
+      globalSearchControl.audioMuted = message.muted;
+      globalSearchControl.audioReady = true;
+      globalSearchControl.audioError = message.soundPermissionError || "";
+      renderGlobalAudioControl();
+      sendResponse({ ok: true });
+      return true;
+    }
     if (message.type === "GLOBAL_SEARCH_LOCAL_APPLY") {
       const command = {
         action: message.action,
@@ -4104,15 +4407,17 @@
     composer.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function createAutoWriteMessage({ bonusPercent, advertisingDeposit }) {
+  function createAutoWriteMessage({ bonusPercent, bonusAmount, advertisingDeposit }) {
     const preset = AUTO_WRITE_MESSAGE_PRESETS[
       Math.floor(Math.random() * AUTO_WRITE_MESSAGE_PRESETS.length)
     ];
     const bonusText = advertisingDeposit
       ? " con bono de bienvenida"
-      : Number.isFinite(bonusPercent) && bonusPercent > 0
-        ? ` con el ${formatBalance(bonusPercent, 4)}%`
-        : "";
+      : bonusAmount === 10_000
+        ? ` con $${formatBalance(bonusAmount)} de bono`
+        : Number.isFinite(bonusPercent) && bonusPercent > 0
+          ? ` con el ${formatBalance(bonusPercent, 4)}%`
+          : "";
     return `${preset.word}${bonusText}${preset.ending}`;
   }
 
@@ -4148,6 +4453,22 @@
     globalSearchControl.finishButton.hidden = !globalSearchActive;
     globalSearchControl.searchButton.disabled = globalSearchBusy;
     globalSearchControl.finishButton.disabled = globalSearchBusy;
+    renderGlobalAudioControl();
+  }
+
+  function renderGlobalAudioControl() {
+    if (!globalSearchControl) return;
+    const control = globalSearchControl;
+    const label = control.audioMuted
+      ? "Activar sonido en todos los perfiles"
+      : "Silenciar WhatsApp en todos los perfiles";
+    control.audioButton.disabled = control.audioBusy || !control.audioReady;
+    control.audioButton.setAttribute("aria-label", label);
+    control.audioButton.setAttribute("aria-pressed", String(control.audioMuted));
+    control.audioButton.title = control.audioError ||
+      `${label}. Controla el mute de pestaña y el permiso Sonido del sitio; no cambia las notificaciones del sistema.`;
+    control.audioMuteSlash.toggleAttribute("hidden", !control.audioMuted);
+    control.audioWaves.toggleAttribute("hidden", control.audioMuted);
   }
 
   async function executeGlobalSearchCommand(command) {
@@ -4198,7 +4519,7 @@
     host.style.top = "12px";
     host.style.right = "60px";
     host.style.left = "auto";
-    host.style.width = "44px";
+    host.style.width = "136px";
     host.style.height = "44px";
     host.style.overflow = "visible";
     const shadow = host.attachShadow({ mode: "open" });
@@ -4211,6 +4532,41 @@
     stylesheet.addEventListener("error", () => console.error(
       "[Ganamos balance extension] No se pudo cargar styles/whatsapp.css para la búsqueda global."
     ), { once: true });
+    const toolbar = document.createElement("div");
+    toolbar.className = "global-search-toolbar";
+    const reloadButton = document.createElement("button");
+    reloadButton.type = "button";
+    reloadButton.className = "global-extension-reload-trigger";
+    reloadButton.title = "Recargar la extensión y WhatsApp en todos los perfiles";
+    reloadButton.setAttribute("aria-label", reloadButton.title);
+    const reloadIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    reloadIcon.setAttribute("viewBox", "0 0 24 24");
+    reloadIcon.setAttribute("aria-hidden", "true");
+    const reloadPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    reloadPath.setAttribute("d", "M20 7v5h-5M4 17v-5h5M5.6 9A7 7 0 0 1 18.2 6L20 7M4 17l1.8 1A7 7 0 0 0 18.4 15");
+    reloadIcon.append(reloadPath);
+    reloadButton.append(reloadIcon);
+    const audioButton = document.createElement("button");
+    audioButton.type = "button";
+    audioButton.className = "global-tab-audio-trigger";
+    audioButton.disabled = true;
+    const audioIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    audioIcon.setAttribute("viewBox", "0 0 24 24");
+    audioIcon.setAttribute("aria-hidden", "true");
+    const speaker = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    speaker.setAttribute("d", "M11 5 6 9H3v6h3l5 4V5Z");
+    const audioWaves = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    audioWaves.setAttribute("class", "global-tab-audio-waves");
+    const nearWave = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    nearWave.setAttribute("d", "M15 9a5 5 0 0 1 0 6");
+    const farWave = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    farWave.setAttribute("d", "M18 5.5a9 9 0 0 1 0 13");
+    audioWaves.append(nearWave, farWave);
+    const audioMuteSlash = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    audioMuteSlash.setAttribute("class", "global-tab-audio-mute-slash");
+    audioMuteSlash.setAttribute("d", "m4 4 16 16");
+    audioIcon.append(speaker, audioWaves, audioMuteSlash);
+    audioButton.append(audioIcon);
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "global-search-trigger";
@@ -4287,7 +4643,54 @@
     finishButton.addEventListener("click", () => {
       void executeGlobalSearchCommand({ action: "end" });
     });
-    shadow.append(stylesheet, trigger, panel);
+    reloadButton.addEventListener("click", () => {
+      if (!window.confirm(
+        "Se recargará la extensión y después las pestañas de WhatsApp Web en los perfiles conectados. " +
+        "Esto puede interrumpir operaciones o perder texto aún no enviado. ¿Querés continuar?"
+      )) return;
+      reloadButton.disabled = true;
+      reloadButton.title = "Enviando la orden de recarga a los perfiles...";
+      void chrome.runtime.sendMessage({ type: "GLOBAL_EXTENSION_RELOAD_REQUEST" })
+        .then((response) => {
+          if (!response?.ok) {
+            throw new Error(response?.error || "No se pudo iniciar la recarga global.");
+          }
+          reloadButton.title = "Recargando la extensión y WhatsApp...";
+        })
+        .catch((error) => {
+          reloadButton.disabled = false;
+          reloadButton.title = error.message || "No se pudo iniciar la recarga global.";
+          console.error("[Ganamos balance extension] No se pudo iniciar la recarga global.", error);
+        });
+    });
+    audioButton.addEventListener("click", async () => {
+      if (globalSearchControl.audioBusy) return;
+      globalSearchControl.audioBusy = true;
+      globalSearchControl.audioError = "";
+      renderGlobalAudioControl();
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: "WHATSAPP_TAB_AUDIO_SET",
+          muted: !globalSearchControl.audioMuted
+        });
+        if (typeof response?.muted === "boolean") {
+          globalSearchControl.audioMuted = response.muted;
+          globalSearchControl.audioReady = true;
+        }
+        if (!response?.ok) {
+          throw new Error(response?.error || "No se pudo cambiar el audio de WhatsApp.");
+        }
+      } catch (error) {
+        globalSearchControl.audioError =
+          error.message || "No se pudo cambiar el audio de WhatsApp.";
+        console.error("[Ganamos balance extension] No se pudo cambiar el audio de WhatsApp.", error);
+      } finally {
+        globalSearchControl.audioBusy = false;
+        renderGlobalAudioControl();
+      }
+    });
+    toolbar.append(reloadButton, audioButton, trigger);
+    shadow.append(stylesheet, toolbar, panel);
     document.documentElement.append(host);
     globalSearchControl = {
       host,
@@ -4296,10 +4699,42 @@
       input,
       searchButton,
       finishButton,
-      status
+      status,
+      audioButton,
+      audioMuted: false,
+      audioBusy: true,
+      audioReady: false,
+      audioError: "",
+      audioWaves,
+      audioMuteSlash
     };
     updateGlobalSearchPosition();
     renderGlobalSearchControl();
+    void chrome.runtime.sendMessage({ type: "WHATSAPP_TAB_AUDIO_STATE_GET" })
+      .then((response) => {
+        if (!response?.ok || typeof response.enabled !== "boolean" ||
+          typeof response.muted !== "boolean" ||
+          (response.soundPermissionError !== undefined &&
+            typeof response.soundPermissionError !== "string")) {
+          throw new Error(response?.error || "No se pudo consultar el audio de WhatsApp.");
+        }
+        if (!response.enabled) {
+          audioButton.hidden = true;
+          return;
+        }
+        globalSearchControl.audioMuted = response.muted;
+        globalSearchControl.audioBusy = false;
+        globalSearchControl.audioReady = true;
+        globalSearchControl.audioError = response.soundPermissionError || "";
+        renderGlobalAudioControl();
+      })
+      .catch((error) => {
+        globalSearchControl.audioBusy = false;
+        globalSearchControl.audioError =
+          error.message || "No se pudo consultar el audio de WhatsApp.";
+        console.error("[Ganamos balance extension] No se pudo consultar el audio de WhatsApp.", error);
+        renderGlobalAudioControl();
+      });
   }
 
   function createGlobalMovementsControl() {
@@ -14501,6 +14936,7 @@
               }
               setWhatsAppComposerText(createAutoWriteMessage({
                 bonusPercent: autoWriteBonusPercent,
+                bonusAmount: bonusValue,
                 advertisingDeposit
               }));
             } catch (error) {
@@ -15883,6 +16319,35 @@
     window.requestAnimationFrame(selectUnreadFilter);
   }
 
+  async function selectUnreadFilterAfterReload() {
+    const deadline = Date.now() + 30_000;
+    let unreadFilter = null;
+    while (!unreadFilter && Date.now() < deadline) {
+      if (!markUnreadAfterStatusUpdateEnabled) return;
+      unreadFilter = findNativeChatFilterBar()?.querySelector("#label_item_1");
+      if (!unreadFilter) {
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+      }
+    }
+    if (!unreadFilter) {
+      console.error(
+        "[Ganamos balance extension] No se encontró el filtro «No leídos» después de recargar WhatsApp."
+      );
+      return;
+    }
+
+    if (!isNativeChatFilterSelected(unreadFilter)) unreadFilter.click();
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      if (!markUnreadAfterStatusUpdateEnabled) return;
+      unreadFilter = findNativeChatFilterBar()?.querySelector("#label_item_1");
+      if (unreadFilter && isNativeChatFilterSelected(unreadFilter)) return;
+    }
+    console.error(
+      "[Ganamos balance extension] WhatsApp no activó el filtro «No leídos» después de recargar."
+    );
+  }
+
   function trackArchivedViewExit() {
     const isArchived = isArchivedChatsViewOpen();
     if (!archivedViewLifecycleInitialized) {
@@ -15926,10 +16391,13 @@
       scheduled = false;
       hideTargetIntroPanel();
       shrinkReadChatsIllustration();
+      hideChatCallButtons();
+      ensureCloseChatButton();
       hideChatFilters();
       trackChatClose();
       trackArchivedViewExit();
       updateContact();
+      syncContactPanelWithChatMenu();
       scheduleContactTagScan();
       renderPendingWithdrawals();
     });
@@ -16001,7 +16469,7 @@
   });
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["aria-hidden", "aria-label", "aria-pressed", "aria-selected", "class", "data-id", "hidden", "style", "title"],
+    attributeFilter: ["aria-expanded", "aria-hidden", "aria-label", "aria-pressed", "aria-selected", "class", "data-id", "hidden", "style", "title"],
     childList: true,
     subtree: true,
     characterData: true
@@ -16011,6 +16479,15 @@
     updateTopUserBalancesPosition();
   });
   window.addEventListener("scroll", scheduleUpdate, true);
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const button = target.closest('button[aria-label]');
+    if (!button || !["menú", "menu"].includes(
+      button.getAttribute("aria-label").trim().toLocaleLowerCase()
+    )) return;
+    scheduleUpdate();
+  }, true);
   window.addEventListener("auxclick", handleChatMouseSideButton, true);
   for (const eventName of [
     "mousedown",

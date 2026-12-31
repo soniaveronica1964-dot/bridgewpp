@@ -218,12 +218,26 @@
   async function runSecondaryBalanceSyncBridge() {
     let revision = 0;
     let globalSearchRevision = 0;
+    let globalTabAudioRevision = 0;
+    let globalExtensionReloadCommandId = null;
     while (true) {
       try {
+        if (globalExtensionReloadCommandId === null) {
+          const stored = await chrome.storage.local.get("globalExtensionReloadCommandId");
+          globalExtensionReloadCommandId = stored.globalExtensionReloadCommandId ?? "";
+          if (typeof globalExtensionReloadCommandId !== "string" ||
+            globalExtensionReloadCommandId !== "" &&
+              !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+                .test(globalExtensionReloadCommandId)) {
+            throw new Error("El identificador de recarga global guardado no es válido.");
+          }
+        }
         const update = await sendRuntimeMessage({
           type: "BRIDGE_BALANCE_SYNC_POLL",
           revision,
-          globalSearchRevision
+          globalSearchRevision,
+          globalTabAudioRevision,
+          globalExtensionReloadCommandId
         });
         if (!update?.ok) {
           throw new Error(update?.error || "No se pudo consultar el balance compartido.");
@@ -250,6 +264,41 @@
             throw new Error(applied?.error || "No se pudo aplicar la búsqueda global en este perfil.");
           }
           globalSearchRevision = update.globalSearchRevision;
+        }
+        if (update.globalTabAudioChanged) {
+          if (update.globalTabAudioRevision <= globalTabAudioRevision ||
+            typeof update.globalTabAudioMuted !== "boolean") {
+            throw new Error("El puente devolvió una orden de audio global incompleta.");
+          }
+          const applied = await sendRuntimeMessage({
+            type: "GLOBAL_TAB_AUDIO_LOCAL_APPLY",
+            muted: update.globalTabAudioMuted
+          });
+          if (!applied?.ok) {
+            throw new Error(applied?.error || "No se pudo cambiar el audio de WhatsApp en este perfil.");
+          }
+          globalTabAudioRevision = update.globalTabAudioRevision;
+        }
+        if (typeof update.globalExtensionReloadChanged !== "boolean" ||
+          update.globalExtensionReloadCommandId !== null &&
+            (typeof update.globalExtensionReloadCommandId !== "string" ||
+              !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+                .test(update.globalExtensionReloadCommandId))) {
+          throw new Error("El puente devolvió un identificador de recarga global no válido.");
+        }
+        if (update.globalExtensionReloadChanged) {
+          if (!update.globalExtensionReloadCommandId ||
+            update.globalExtensionReloadCommandId === globalExtensionReloadCommandId) {
+            throw new Error("El puente devolvió una orden de recarga global incompleta.");
+          }
+          const applied = await sendRuntimeMessage({
+            type: "GLOBAL_EXTENSION_RELOAD_LOCAL_APPLY",
+            commandId: update.globalExtensionReloadCommandId
+          });
+          if (!applied?.ok) {
+            throw new Error(applied?.error || "No se pudo recargar la extensión en este perfil.");
+          }
+          globalExtensionReloadCommandId = update.globalExtensionReloadCommandId;
         }
         if (update.changed && update.state && typeof update.state === "object") {
           for (const platform of ["ganamos", "multipanel"]) {

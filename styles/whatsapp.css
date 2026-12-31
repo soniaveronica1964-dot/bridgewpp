@@ -5391,6 +5391,8 @@ input::placeholder {
 }
 
 .top-user-balances-panel.is-minimized .top-user-balances-toggle,
+:host(#bridgewpp-global-search) .global-tab-audio-trigger,
+:host(#bridgewpp-global-search) .global-extension-reload-trigger,
 :host(#bridgewpp-global-search) .global-search-trigger,
 :host(#bridgewpp-global-movements) .global-movements-trigger {
   display: grid;
@@ -5413,6 +5415,8 @@ input::placeholder {
 }
 
 .top-user-balances-panel.is-minimized .top-user-balances-toggle:hover:not(:disabled),
+:host(#bridgewpp-global-search) .global-tab-audio-trigger:hover:not(:disabled),
+:host(#bridgewpp-global-search) .global-extension-reload-trigger:hover:not(:disabled),
 :host(#bridgewpp-global-search) .global-search-trigger:hover:not(:disabled),
 :host(#bridgewpp-global-movements) .global-movements-trigger:hover:not(:disabled) {
   border-color: #21c063;
@@ -5549,6 +5553,8 @@ input::placeholder {
 }
 
 .global-search-trigger:focus-visible,
+.global-tab-audio-trigger:focus-visible,
+.global-extension-reload-trigger:focus-visible,
 .global-search-panel button:focus-visible,
 .global-search-panel input:focus-visible,
 .global-movements-trigger:focus-visible,
@@ -5563,6 +5569,37 @@ input::placeholder {
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.global-search-toolbar {
+  display: flex;
+  gap: 8px;
+  height: 40px;
+}
+
+.global-tab-audio-trigger .global-tab-audio-waves[hidden],
+.global-tab-audio-trigger .global-tab-audio-mute-slash[hidden] {
+  display: none;
+}
+
+.global-tab-audio-trigger svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.global-extension-reload-trigger svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   stroke-width: 2;
 }
 
